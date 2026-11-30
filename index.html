@@ -602,6 +602,72 @@
     font-weight: 700;
     letter-spacing: -0.01em;
     word-break: break-word;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  .xmas-name-tag.unmasked {
+    user-select: text;
+  }
+
+  .scratch-foil {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 2;
+    touch-action: none;
+    cursor: grab;
+    transition: opacity 0.35s ease;
+  }
+
+  .scratch-foil:active {
+    cursor: grabbing;
+  }
+
+  .scratch-foil.cleared {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .scratch-hint {
+    font-size: 12.5px;
+    color: #7c7260;
+    margin: -12px 0 16px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .scratch-skip {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #9b1c1c;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  .scratch-skip:hover {
+    background: none;
+    color: #701210;
+  }
+
+  .xmas-note-masked {
+    filter: blur(6px);
+    opacity: 0.35;
+    pointer-events: none;
+    user-select: none;
+    transition: filter 0.38s ease, opacity 0.38s ease;
+  }
+
+  .xmas-note-unmasked {
+    filter: none;
+    opacity: 1;
+    transition: filter 0.38s ease, opacity 0.38s ease;
   }
 
   .xmas-name-tag::before,
@@ -2148,17 +2214,139 @@ function renderParticipantView(card, revealed) {
     return;
   }
 
+function initScratchFoil(canvas, onCleared) {
+  if (!canvas || !canvas.getContext) {
+    onCleared();
+    return;
+  }
+  const rect = canvas.getBoundingClientRect();
+  const cssW = Math.max(120, Math.round(rect.width));
+  const cssH = Math.max(60, Math.round(rect.height));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.scale(dpr, dpr);
+
+  // Paint brushed metallic gold foil
+  const grad = ctx.createLinearGradient(0, 0, cssW, cssH);
+  grad.addColorStop(0.0, "#e7c96f");
+  grad.addColorStop(0.28, "#c79a2e");
+  grad.addColorStop(0.52, "#f6e39d");
+  grad.addColorStop(0.76, "#b98a22");
+  grad.addColorStop(1.0, "#e4c262");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, cssW, cssH);
+
+  // Diagonal foil shimmer bands
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 250, 224, 0.22)";
+  ctx.lineWidth = 6;
+  for (let x = -cssH; x < cssW + cssH; x += 22) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + cssH * 0.65, cssH);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Embossed prompt text on the foil
+  ctx.fillStyle = "rgba(74, 50, 5, 0.85)";
+  ctx.font = "700 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("✦  SCRATCH GOLD FOIL TO REVEAL  ✦", cssW / 2, cssH / 2);
+
+  let drawing = false;
+  let cleared = false;
+  let lastPt = null;
+  let moves = 0;
+
+  const getPt = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  const scratchTo = (pt) => {
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 34;
+    ctx.beginPath();
+    if (lastPt) {
+      ctx.moveTo(lastPt.x, lastPt.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+    } else {
+      ctx.arc(pt.x, pt.y, 17, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    lastPt = pt;
+  };
+
+  const checkProgress = () => {
+    if (cleared) return;
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const step = 16; // sample every 16th pixel for instant checks
+    let total = 0, transparent = 0;
+    for (let i = 3; i < data.length; i += 4 * step) {
+      total++;
+      if (data[i] < 96) transparent++;
+    }
+    if (total > 0 && transparent / total >= 0.42) {
+      cleared = true;
+      onCleared();
+    }
+  };
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (cleared) return;
+    drawing = true;
+    lastPt = null;
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    scratchTo(getPt(e));
+    checkProgress();
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drawing || cleared) return;
+    scratchTo(getPt(e));
+    if (++moves % 6 === 0) checkProgress();
+  });
+
+  const endStroke = () => {
+    if (!drawing) return;
+    drawing = false;
+    lastPt = null;
+    checkProgress();
+  };
+  canvas.addEventListener("pointerup", endStroke);
+  canvas.addEventListener("pointercancel", endStroke);
+}
+
   appEl.innerHTML = `
     <section class="xmas-card xmas-unwrap">
       <div class="xmas-crest">${SVG_HOLLY}</div>
       <div class="xmas-kicker">${esc(card.title)}</div>
       ${metaHtml}
       <div style="font-size:14.5px;color:#5c564b;">${esc(card.giver)}, you are Secret Santa for:</div>
-      <div class="xmas-name-tag">${esc(card.receiver)}</div>
-      ${card.note
-        ? `<div class="xmas-note"><div class="note-label">${esc(card.receiver)}'s Wishlist / Gift Hint</div>${formatNoteHtml(card.note)}</div>`
-        : `<p style="font-size:13.5px;color:#6e685c;margin:0 0 22px;">No specific wishlist note was included for ${esc(card.receiver)}.</p>`
-      }
+      <div class="xmas-name-tag" id="nameTag">
+        <span>${esc(card.receiver)}</span>
+        <canvas class="scratch-foil" id="scratchCanvas" aria-label="Scratch off gold foil to reveal your Secret Santa recipient"></canvas>
+      </div>
+      <div class="scratch-hint" id="scratchHint">
+        <span>Rub the gold foil above</span>
+        <button type="button" class="scratch-skip" id="skipScratchBtn">Reveal instantly</button>
+      </div>
+      <div id="noteWrap" class="xmas-note-masked">
+        ${card.note
+          ? `<div class="xmas-note"><div class="note-label">${esc(card.receiver)}'s Wishlist / Gift Hint</div>${formatNoteHtml(card.note)}</div>`
+          : `<p style="font-size:13.5px;color:#6e685c;margin:0 0 22px;">No specific wishlist note was included for ${esc(card.receiver)}.</p>`
+        }
+      </div>
       <div class="xmas-actions">
         ${card.eventDate ? `<button type="button" class="xmas-btn-cal" id="calBtn">Add Reminder to Calendar</button>` : ""}
         <button type="button" class="xmas-btn-ghost" id="hideBtn">Re-seal Envelope</button>
@@ -2166,6 +2354,24 @@ function renderParticipantView(card, revealed) {
     </section>
     <div class="footer-note">Keep your message link handy if you want to peek at your assignment again later.</div>
   `;
+
+  const finishScratch = () => {
+    const cv = document.getElementById("scratchCanvas");
+    const tag = document.getElementById("nameTag");
+    const hint = document.getElementById("scratchHint");
+    const noteWrap = document.getElementById("noteWrap");
+    if (cv) cv.classList.add("cleared");
+    if (tag) tag.classList.add("unmasked");
+    if (hint) hint.style.display = "none";
+    if (noteWrap) {
+      noteWrap.classList.remove("xmas-note-masked");
+      noteWrap.classList.add("xmas-note-unmasked");
+    }
+  };
+
+  initScratchFoil(document.getElementById("scratchCanvas"), finishScratch);
+  document.getElementById("skipScratchBtn").addEventListener("click", finishScratch);
+
   const calBtn = document.getElementById("calBtn");
   if (calBtn) {
     calBtn.addEventListener("click", () => {
