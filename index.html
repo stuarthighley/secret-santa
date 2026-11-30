@@ -1971,24 +1971,21 @@ function renderDispatchView(batch, fromOrgHash) {
   const isLocalFile = window.location.protocol === "file:";
   const audit = auditSealedBatch(batch, draftState);
   const loopSummary = audit.cycleSizes.length === 1
-    ? `1 unbroken ${audit.cycleSizes[0]}-person circle`
+    ? `All ${audit.cycleSizes[0]} people form one unbroken gift circle`
     : audit.cycleSizes.length > 1
-      ? `${audit.cycleSizes.length} closed loops (${audit.cycleSizes.join(" + ")})`
-      : "Incomplete chain";
+      ? `Everyone is paired in closed gift loops (${audit.cycleSizes.join(" + ")})`
+      : "Gift circle looks incomplete";
 
   const auditHtml = `
     <div class="audit-box${audit.ok ? "" : " fail"}">
       <div class="audit-head">
-        <span>${audit.ok ? "✓ Blind Integrity Audit Passed — Zero Spoilers" : "✗ Blind Audit Detected an Issue"}</span>
-        <span style="font-weight:500;opacity:0.85;">Verified directly on sealed URLs</span>
+        <span>${audit.ok ? "✓ Draw Verified — Ready to Send" : "✗ Something looks wrong with these links"}</span>
       </div>
       <ul class="audit-list">
-        <li>${audit.decodedCount === audit.total ? "✓" : "✗"} <strong>${audit.decodedCount} / ${audit.total}</strong> links decoded &amp; checksum-verified</li>
-        <li>${audit.uniqueGivers === audit.total && audit.uniqueReceivers === audit.total ? "✓" : "✗"} <strong>${audit.uniqueGivers}</strong> givers &rarr; <strong>${audit.uniqueReceivers}</strong> unique recipients (0 duplicates)</li>
-        <li>${audit.selfDraws === 0 ? "✓" : "✗"} <strong>${audit.selfDraws}</strong> self-draws</li>
-        <li>${audit.cycleSizes.length > 0 ? "✓" : "✗"} Topology: <strong>${esc(loopSummary)}</strong></li>
-        <li>${audit.equalLength ? "✓" : "✗"} Equal-length anti-spoiler links (<strong>${sampleUrl.length}</strong> chars each)</li>
-        ${audit.rulesChecked ? `<li>${audit.ruleViolations === 0 ? "✓" : "✗"} <strong>${audit.ruleViolations}</strong> household / exclusion violations</li>` : ""}
+        <li>${audit.decodedCount === audit.total ? "✓" : "✗"} All ${audit.total} private links checked and ready</li>
+        <li>${audit.uniqueGivers === audit.total && audit.uniqueReceivers === audit.total && audit.selfDraws === 0 ? "✓" : "✗"} Everyone gives and receives once — no duplicates or self-draws</li>
+        <li>${audit.cycleSizes.length > 0 ? "✓" : "✗"} ${esc(loopSummary)}</li>
+        ${audit.rulesChecked ? `<li>${audit.ruleViolations === 0 ? "✓" : "✗"} All household and exclusion rules respected</li>` : ""}
       </ul>
     </div>
   `;
