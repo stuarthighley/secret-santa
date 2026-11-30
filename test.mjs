@@ -344,7 +344,33 @@ const tStart = performance.now();
   assert(svg.includes("<svg") && svg.includes("Grand Reveal"));
   for (const name of names) assert(svg.includes(name), `Grand Reveal SVG missing ${name}`);
 
-  console.log("PASS [8/8]: Date embed (2-byte), wishlist links & Grand Reveal SVG");
+  // Blind Integrity Audit: passing batch + tamper detection + zero-spoiler return shape
+  const mockDraft = {
+    rows: names.map((name, i) => ({ name, group: i < 2 ? 1 : 2, note: notes[i] })),
+    pairs: []
+  };
+  const goodAudit = sandbox.auditSealedBatch(batch, mockDraft);
+  assert.equal(goodAudit.ok, true);
+  assert.equal(goodAudit.decodedCount, 4);
+  assert.equal(goodAudit.uniqueReceivers, 4);
+  assert.equal(goodAudit.selfDraws, 0);
+  assert.equal(goodAudit.rulesChecked, true);
+  assert.equal(goodAudit.ruleViolations, 0);
+  assert.deepEqual(Array.from(goodAudit.cycleSizes), [4]);
+  // Ensure audit result never leaks any participant name
+  const serializedAudit = JSON.stringify(goodAudit);
+  for (const name of names) assert(!serializedAudit.includes(name), `Blind audit leaked name ${name}!`);
+
+  // Corrupted token must fail audit
+  const brokenBatch = {
+    ...batch,
+    items: batch.items.map((it, idx) => idx === 0 ? { ...it, token: it.token.slice(0, -4) + "AAAA" } : it)
+  };
+  const badAudit = sandbox.auditSealedBatch(brokenBatch, mockDraft);
+  assert.equal(badAudit.ok, false);
+  assert.equal(badAudit.decodedCount, 3);
+
+  console.log("PASS [8/8]: Date embed, wishlist links, Grand Reveal SVG & Blind Integrity Audit");
 }
 
 console.log(`\nALL 8 STRESS SUITES PASSED in ${(performance.now() - tStart).toFixed(0)} ms`);

@@ -797,6 +797,45 @@
     font-size: 13.5px;
   }
 
+  .audit-box {
+    background: var(--green-soft);
+    border: 1px solid #abd9c0;
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin: 0 0 14px;
+    color: #144a32;
+    font-size: 13px;
+  }
+
+  .audit-box.fail {
+    background: var(--accent-soft);
+    border-color: #e3a7a3;
+    color: var(--accent);
+  }
+
+  .audit-head {
+    font-weight: 700;
+    margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .audit-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 4px 14px;
+  }
+
+  .audit-list li {
+    line-height: 1.45;
+  }
+
   body.player-mode .footer-note {
     color: rgba(253, 250, 243, 0.72);
     margin-top: 20px;
@@ -1820,6 +1859,91 @@ function supportsMobileWebShare(sampleUrl) {
   }
 }
 
+function auditSealedBatch(batch, draft) {
+  const items = (batch && batch.items) || [];
+  const total = items.length;
+  const givers = new Set();
+  const receivers = new Set();
+  const tokenLens = new Set();
+  const edges = [];
+  let decodedCount = 0;
+  let giverMismatches = 0;
+  let selfDraws = 0;
+
+  for (const it of items) {
+    tokenLens.add((it.token || "").length);
+    const card = decodeCardToken(it.token);
+    if (!card) continue;
+    decodedCount++;
+    if (card.giver !== it.giver) giverMismatches++;
+    givers.add(card.giver);
+    receivers.add(card.receiver);
+    if (card.giver === card.receiver) selfDraws++;
+    edges.push([card.giver, card.receiver]);
+  }
+
+  // Verify every receiver is also a known giver (strict closed bijection)
+  let strangerReceivers = 0;
+  for (const r of receivers) {
+    if (!givers.has(r)) strangerReceivers++;
+  }
+
+  const cycles = decodedCount === total ? decomposeCycles(edges) : [];
+  const cycleSizes = cycles.map(c => c.length).sort((a, b) => b - a);
+  const equalLength = total > 0 && tokenLens.size === 1;
+  const bijectionOk = decodedCount === total &&
+    givers.size === total &&
+    receivers.size === total &&
+    giverMismatches === 0 &&
+    strangerReceivers === 0;
+
+  // Optionally verify household & custom pair exclusions if matching draft is in this browser
+  let rulesChecked = false;
+  let ruleViolations = 0;
+  if (draft && Array.isArray(draft.rows) && decodedCount === total) {
+    const nameToGroup = new Map();
+    const idxToName = new Map();
+    draft.rows.forEach((r, idx) => {
+      const clean = (r.name || "").trim();
+      if (clean) {
+        nameToGroup.set(clean, r.group || 0);
+        idxToName.set(idx, clean);
+      }
+    });
+    if (nameToGroup.size === total && [...givers].every(g => nameToGroup.has(g))) {
+      rulesChecked = true;
+      const blocked = new Set();
+      for (const [a, b] of (draft.pairs || [])) {
+        const na = idxToName.get(a), nb = idxToName.get(b);
+        if (na && nb) {
+          blocked.add(`${na}\0${nb}`);
+          blocked.add(`${nb}\0${na}`);
+        }
+      }
+      for (const [g, r] of edges) {
+        const gg = nameToGroup.get(g) || 0;
+        const rg = nameToGroup.get(r) || 0;
+        if (gg > 0 && gg === rg) ruleViolations++;
+        if (blocked.has(`${g}\0${r}`)) ruleViolations++;
+      }
+    }
+  }
+
+  const ok = total >= 3 && bijectionOk && selfDraws === 0 && equalLength && ruleViolations === 0;
+  return {
+    ok,
+    total,
+    decodedCount,
+    uniqueGivers: givers.size,
+    uniqueReceivers: receivers.size,
+    selfDraws,
+    equalLength,
+    cycleSizes,
+    rulesChecked,
+    ruleViolations
+  };
+}
+
 /* ---------- VIEW B: ORGANIZER DISPATCH ---------- */
 function renderDispatchView(batch, fromOrgHash) {
   document.body.classList.remove("player-mode");
@@ -1845,6 +1969,29 @@ function renderDispatchView(batch, fromOrgHash) {
   const sampleUrl = makeShareUrl("s1", batch.items[0].token);
   const canWebShare = supportsMobileWebShare(sampleUrl);
   const isLocalFile = window.location.protocol === "file:";
+  const audit = auditSealedBatch(batch, draftState);
+  const loopSummary = audit.cycleSizes.length === 1
+    ? `1 unbroken ${audit.cycleSizes[0]}-person circle`
+    : audit.cycleSizes.length > 1
+      ? `${audit.cycleSizes.length} closed loops (${audit.cycleSizes.join(" + ")})`
+      : "Incomplete chain";
+
+  const auditHtml = `
+    <div class="audit-box${audit.ok ? "" : " fail"}">
+      <div class="audit-head">
+        <span>${audit.ok ? "✓ Blind Integrity Audit Passed — Zero Spoilers" : "✗ Blind Audit Detected an Issue"}</span>
+        <span style="font-weight:500;opacity:0.85;">Verified directly on sealed URLs</span>
+      </div>
+      <ul class="audit-list">
+        <li>${audit.decodedCount === audit.total ? "✓" : "✗"} <strong>${audit.decodedCount} / ${audit.total}</strong> links decoded &amp; checksum-verified</li>
+        <li>${audit.uniqueGivers === audit.total && audit.uniqueReceivers === audit.total ? "✓" : "✗"} <strong>${audit.uniqueGivers}</strong> givers &rarr; <strong>${audit.uniqueReceivers}</strong> unique recipients (0 duplicates)</li>
+        <li>${audit.selfDraws === 0 ? "✓" : "✗"} <strong>${audit.selfDraws}</strong> self-draws</li>
+        <li>${audit.cycleSizes.length > 0 ? "✓" : "✗"} Topology: <strong>${esc(loopSummary)}</strong></li>
+        <li>${audit.equalLength ? "✓" : "✗"} Equal-length anti-spoiler links (<strong>${sampleUrl.length}</strong> chars each)</li>
+        ${audit.rulesChecked ? `<li>${audit.ruleViolations === 0 ? "✓" : "✗"} <strong>${audit.ruleViolations}</strong> household / exclusion violations</li>` : ""}
+      </ul>
+    </div>
+  `;
 
   let listHtml = "";
   batch.items.forEach((it, idx) => {
@@ -1872,9 +2019,9 @@ function renderDispatchView(batch, fromOrgHash) {
       <h2>Send Private Links — ${esc(batch.title)}</h2>
       <p class="sub">
         ${batch.details ? `${esc(batch.details)} &bull; ` : ""}
-        <strong>${sentCount} of ${batch.items.length}</strong> sent &bull;
-        Every link is padded to the exact same length (${sampleUrl.length} chars) so nothing leaks who drew whom.
+        <strong>${sentCount} of ${batch.items.length}</strong> sent
       </p>
+      ${auditHtml}
       <div class="dispatch-list">${listHtml}</div>
     </section>
 
