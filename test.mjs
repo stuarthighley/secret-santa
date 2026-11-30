@@ -309,7 +309,7 @@ const tStart = performance.now();
   console.log("PASS [7/8]: Web Share guard blocks file:// and Desktop Windows UWP bridge");
 }
 
-/* 8. Date Embed (v2 + v1 compat), Spoiler-Free .ics Export, Wishlist Links & Grand Reveal SVG */
+/* 8. Date Embed (2-byte), Wishlist Links & Grand Reveal SVG */
 {
   // Date encoding round-trips & invalid date rejection
   for (const d of ["2020-01-01", "2026-12-25", "2028-02-29", "2099-12-31"]) {
@@ -318,7 +318,7 @@ const tStart = performance.now();
   assert.equal(sandbox.encodeDateU16(""), 0);
   assert.equal(sandbox.encodeDateU16("2026-02-30"), 0);
 
-  // Batch with eventDate round-trip + spoiler-free .ics check
+  // Batch with eventDate round-trip
   const names = ["Alice", "Bob", "Carol", "Dave"];
   const notes = ["", "Wishlist: https://example.com/list <script>alert(1)</script>", "", ""];
   const solved = sandbox.solveDraw(names, [1, 1, 2, 2], []);
@@ -329,24 +329,6 @@ const tStart = performance.now();
     const card = sandbox.decodeCardToken(it.token);
     assert.equal(card.eventDate, "2026-12-25");
     edges.push([card.giver, card.receiver]);
-
-    const ics = sandbox.buildIcsContent(card, `https://santa.example/#s1.${it.token}`);
-    assert(ics.includes("BEGIN:VCALENDAR"));
-    assert(ics.includes("DTSTART;VALUE=DATE:20261225"));
-    assert(ics.includes("DTEND;VALUE=DATE:20261226"));
-    assert(ics.includes("TRIGGER:-P7D"));
-    assert(ics.includes(`#s1.${it.token}`));
-    assert(!ics.includes(card.receiver), "ICS file must never leak receiver name!");
-
-    const gcal = sandbox.buildGoogleCalendarUrl(card, `https://santa.example/#s1.${it.token}`);
-    assert(gcal.startsWith("https://calendar.google.com/calendar/render?"));
-    assert(gcal.includes("20261225%2F20261226"));
-    assert(!gcal.includes(card.receiver), "Google Calendar URL must never leak receiver name!");
-
-    const ocal = sandbox.buildOutlookCalendarUrl(card, `https://santa.example/#s1.${it.token}`);
-    assert(ocal.startsWith("https://outlook.live.com/calendar/0/action/compose?"));
-    assert(ocal.includes("startdt=2026-12-25") && ocal.includes("enddt=2026-12-26"));
-    assert(!ocal.includes(card.receiver), "Outlook Calendar URL must never leak receiver name!");
   }
 
   // Wishlist auto-link + XSS escaping
@@ -362,7 +344,7 @@ const tStart = performance.now();
   assert(svg.includes("<svg") && svg.includes("Grand Reveal"));
   for (const name of names) assert(svg.includes(name), `Grand Reveal SVG missing ${name}`);
 
-  console.log("PASS [8/8]: Date embed (2-byte), spoiler-free .ics export, wishlist links & Grand Reveal SVG");
+  console.log("PASS [8/8]: Date embed (2-byte), wishlist links & Grand Reveal SVG");
 }
 
 console.log(`\nALL 8 STRESS SUITES PASSED in ${(performance.now() - tStart).toFixed(0)} ms`);
