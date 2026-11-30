@@ -1983,7 +1983,7 @@ function renderDispatchView(batch, fromOrgHash) {
       </div>
       <ul class="audit-list">
         <li>${audit.decodedCount === audit.total ? "✓" : "✗"} All ${audit.total} private links checked and ready</li>
-        <li>${audit.uniqueGivers === audit.total && audit.uniqueReceivers === audit.total && audit.selfDraws === 0 ? "✓" : "✗"} Everyone gives and receives once — no duplicates or self-draws</li>
+        <li>${audit.uniqueGivers === audit.total && audit.uniqueReceivers === audit.total && audit.selfDraws === 0 ? "✓" : "✗"} No duplicates or self-draws</li>
         <li>${audit.cycleSizes.length > 0 ? "✓" : "✗"} ${esc(loopSummary)}</li>
         ${audit.rulesChecked ? `<li>${audit.ruleViolations === 0 ? "✓" : "✗"} All household and exclusion rules respected</li>` : ""}
       </ul>
