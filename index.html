@@ -766,6 +766,42 @@
     border-color: #e5c45c;
   }
 
+  .cal-menu {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed rgba(200, 164, 77, 0.55);
+  }
+
+  .cal-menu[hidden] {
+    display: none;
+  }
+
+  .cal-opt {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    text-decoration: none;
+    color: #143829;
+    background: #fffdf8;
+    border: 1px solid #c8a44d;
+    border-radius: 999px;
+    padding: 6px 14px;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+
+  .cal-opt:hover {
+    background: #f5ebd1;
+    border-color: #9b1c1c;
+  }
+
   .reveal-svg-wrap {
     margin: 16px auto 12px;
     max-width: 520px;
@@ -1499,20 +1535,52 @@ function icsEscape(s) {
     .replace(/;/g, "\\;");
 }
 
-function buildIcsContent(card, shareUrl) {
+function calendarEventMeta(card, shareUrl) {
   if (!card || !card.eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(card.eventDate)) return null;
   const [y, m, d] = card.eventDate.split("-").map(Number);
-  const startStr = `${String(y).padStart(4, "0")}${String(m).padStart(2, "0")}${String(d).padStart(2, "0")}`;
   const nextDay = new Date(Date.UTC(y, m - 1, d + 1));
-  const endStr = `${nextDay.getUTCFullYear()}${String(nextDay.getUTCMonth() + 1).padStart(2, "0")}${String(nextDay.getUTCDate()).padStart(2, "0")}`;
-  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
-  const uid = `ss-${startStr}-${toBase64Url(randBytes(6))}@secret-santa`;
-
-  const descLines = [
+  const endIso = nextDay.toISOString().slice(0, 10);
+  const startCompact = card.eventDate.replace(/-/g, "");
+  const endCompact = endIso.replace(/-/g, "");
+  const title = card.title || "Secret Santa Gift Exchange";
+  const desc = [
     card.details ? `Details: ${card.details}` : "",
     "Your Secret Santa recipient is kept private inside your personal envelope link:",
     shareUrl
   ].filter(Boolean).join("\n");
+  return { title, desc, startIso: card.eventDate, endIso, startCompact, endCompact };
+}
+
+function buildGoogleCalendarUrl(card, shareUrl) {
+  const m = calendarEventMeta(card, shareUrl);
+  if (!m) return "";
+  const p = new URLSearchParams({
+    action: "TEMPLATE",
+    text: m.title,
+    dates: `${m.startCompact}/${m.endCompact}`,
+    details: m.desc
+  });
+  return `https://calendar.google.com/calendar/render?${p.toString()}`;
+}
+
+function buildOutlookCalendarUrl(card, shareUrl) {
+  const m = calendarEventMeta(card, shareUrl);
+  if (!m) return "";
+  const p = new URLSearchParams({
+    allday: "true",
+    startdt: m.startIso,
+    enddt: m.endIso,
+    subject: m.title,
+    body: m.desc
+  });
+  return `https://outlook.live.com/calendar/0/action/compose?${p.toString()}`;
+}
+
+function buildIcsContent(card, shareUrl) {
+  const m = calendarEventMeta(card, shareUrl);
+  if (!m) return null;
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  const uid = `ss-${m.startCompact}-${toBase64Url(randBytes(6))}@secret-santa`;
 
   return [
     "BEGIN:VCALENDAR",
@@ -1522,19 +1590,19 @@ function buildIcsContent(card, shareUrl) {
     "BEGIN:VEVENT",
     `UID:${uid}`,
     `DTSTAMP:${stamp}`,
-    `DTSTART;VALUE=DATE:${startStr}`,
-    `DTEND;VALUE=DATE:${endStr}`,
-    `SUMMARY:${icsEscape(card.title || "Secret Santa Gift Exchange")}`,
-    `DESCRIPTION:${icsEscape(descLines)}`,
+    `DTSTART;VALUE=DATE:${m.startCompact}`,
+    `DTEND;VALUE=DATE:${m.endCompact}`,
+    `SUMMARY:${icsEscape(m.title)}`,
+    `DESCRIPTION:${icsEscape(m.desc)}`,
     "BEGIN:VALARM",
     "TRIGGER:-P7D",
     "ACTION:DISPLAY",
-    `DESCRIPTION:${icsEscape("1 week until " + (card.title || "Secret Santa") + "!")}`,
+    `DESCRIPTION:${icsEscape("1 week until " + m.title + "!")}`,
     "END:VALARM",
     "BEGIN:VALARM",
     "TRIGGER:-P1D",
     "ACTION:DISPLAY",
-    `DESCRIPTION:${icsEscape("Tomorrow is " + (card.title || "Secret Santa") + "!")}`,
+    `DESCRIPTION:${icsEscape("Tomorrow is " + m.title + "!")}`,
     "END:VALARM",
     "END:VEVENT",
     "END:VCALENDAR",
@@ -2348,9 +2416,16 @@ function initScratchFoil(canvas, onCleared) {
         }
       </div>
       <div class="xmas-actions">
-        ${card.eventDate ? `<button type="button" class="xmas-btn-cal" id="calBtn">Add Reminder to Calendar</button>` : ""}
+        ${card.eventDate ? `<button type="button" class="xmas-btn-cal" id="calBtn" aria-expanded="false">Add to Calendar &#9662;</button>` : ""}
         <button type="button" class="xmas-btn-ghost" id="hideBtn">Re-seal Envelope</button>
       </div>
+      ${card.eventDate ? `
+        <div class="cal-menu" id="calMenu" hidden>
+          <a class="cal-opt" href="${esc(buildGoogleCalendarUrl(card, window.location.href))}" target="_blank" rel="noopener noreferrer">Google Calendar</a>
+          <a class="cal-opt" href="${esc(buildOutlookCalendarUrl(card, window.location.href))}" target="_blank" rel="noopener noreferrer">Outlook</a>
+          <button type="button" class="cal-opt" id="icsDownloadBtn">Apple / .ics</button>
+        </div>
+      ` : ""}
     </section>
     <div class="footer-note">Keep your message link handy if you want to peek at your assignment again later.</div>
   `;
@@ -2373,8 +2448,14 @@ function initScratchFoil(canvas, onCleared) {
   document.getElementById("skipScratchBtn").addEventListener("click", finishScratch);
 
   const calBtn = document.getElementById("calBtn");
-  if (calBtn) {
+  const calMenu = document.getElementById("calMenu");
+  if (calBtn && calMenu) {
     calBtn.addEventListener("click", () => {
+      const opening = calMenu.hidden;
+      calMenu.hidden = !opening;
+      calBtn.setAttribute("aria-expanded", String(opening));
+    });
+    document.getElementById("icsDownloadBtn").addEventListener("click", () => {
       downloadCalendarIcs(card, window.location.href);
     });
   }

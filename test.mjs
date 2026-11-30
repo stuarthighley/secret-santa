@@ -34,6 +34,7 @@ const sandbox = {
   Number,
   Array,
   JSON,
+  URLSearchParams,
   decodeURIComponent,
   btoa: (str) => Buffer.from(str, "binary").toString("base64"),
   atob: (b64) => Buffer.from(b64, "base64").toString("binary"),
@@ -336,6 +337,16 @@ const tStart = performance.now();
     assert(ics.includes("TRIGGER:-P7D"));
     assert(ics.includes(`#s1.${it.token}`));
     assert(!ics.includes(card.receiver), "ICS file must never leak receiver name!");
+
+    const gcal = sandbox.buildGoogleCalendarUrl(card, `https://santa.example/#s1.${it.token}`);
+    assert(gcal.startsWith("https://calendar.google.com/calendar/render?"));
+    assert(gcal.includes("20261225%2F20261226"));
+    assert(!gcal.includes(card.receiver), "Google Calendar URL must never leak receiver name!");
+
+    const ocal = sandbox.buildOutlookCalendarUrl(card, `https://santa.example/#s1.${it.token}`);
+    assert(ocal.startsWith("https://outlook.live.com/calendar/0/action/compose?"));
+    assert(ocal.includes("startdt=2026-12-25") && ocal.includes("enddt=2026-12-26"));
+    assert(!ocal.includes(card.receiver), "Outlook Calendar URL must never leak receiver name!");
   }
 
   // Wishlist auto-link + XSS escaping
