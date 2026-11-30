@@ -1,0 +1,1875 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta property="og:title" content="Secret Santa Assignment">
+<meta property="og:description" content="Open your personal link to view your Secret Santa draw.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%239e1b17' stroke='%23d4af37' stroke-width='4'/%3E%3Cpath d='M32 14v36M14 32h36M19 19l26 26M45 19L19 45' stroke='%23f5dfa0' stroke-width='3.5' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23d4af37'/%3E%3C/svg%3E">
+<title>Secret Santa</title>
+<style>
+  :root {
+    --bg: #f7f4ef;
+    --surface: #ffffff;
+    --surface-alt: #f0ece4;
+    --ink: #1c1b18;
+    --muted: #666258;
+    --border: #dcd6ca;
+    --accent: #b3261e;
+    --accent-hover: #8f1d17;
+    --accent-soft: #fcebe9;
+    --green: #1d6b42;
+    --green-soft: #e6f4ec;
+    --warn-bg: #fff6e5;
+    --warn-border: #e6b85c;
+    --warn-ink: #6e4b00;
+    --radius: 10px;
+    --shadow: 0 2px 10px rgba(28, 27, 24, 0.06);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: 24px 16px 64px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 760px;
+    margin: 0 auto;
+  }
+
+  header.top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tag {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    box-shadow: var(--shadow);
+    margin-bottom: 16px;
+  }
+
+  .card h2 {
+    margin: 0 0 12px;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .sub {
+    margin: -6px 0 14px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  label.field {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+
+  input[type="text"], select {
+    width: 100%;
+    padding: 9px 11px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--ink);
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    outline: none;
+    transition: border-color 0.12s;
+  }
+
+  input[type="text"]:focus, select:focus {
+    border-color: var(--ink);
+  }
+
+  .roster-head, .roster-row {
+    display: grid;
+    grid-template-columns: 26px minmax(120px, 1.1fr) 128px minmax(140px, 1.5fr) 34px;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .roster-head {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 0 2px 6px;
+  }
+
+  .roster-row {
+    margin-bottom: 8px;
+  }
+
+  .idx {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    text-align: right;
+    padding-right: 2px;
+    user-select: none;
+  }
+
+  button {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+    padding: 8px 13px;
+    transition: background 0.12s, border-color 0.12s, transform 0.04s;
+  }
+
+  button:hover:not(:disabled) {
+    background: var(--surface-alt);
+    border-color: #c5beaf;
+  }
+
+  button:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    padding: 11px 18px;
+    font-size: 15px;
+  }
+
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  button.icon-btn {
+    padding: 0;
+    width: 34px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  button.icon-btn:hover:not(:disabled) {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .btn-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .pair-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .pair-bar select {
+    width: auto;
+    min-width: 140px;
+    flex: 1;
+  }
+
+  .pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px 10px;
+  }
+
+  .pill button {
+    border: none;
+    background: transparent;
+    padding: 0 2px;
+    font-size: 15px;
+    line-height: 1;
+    color: var(--muted);
+  }
+
+  .pill button:hover {
+    color: var(--accent);
+    background: transparent;
+  }
+
+  .banner {
+    border-radius: 8px;
+    padding: 11px 14px;
+    font-size: 13.5px;
+    margin-bottom: 14px;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+  }
+
+  .banner.warn {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+    color: var(--warn-ink);
+    font-weight: 500;
+  }
+
+  .banner.ok {
+    background: var(--green-soft);
+    border-color: #abd9c0;
+    color: var(--green);
+    font-weight: 600;
+  }
+
+  .dispatch-list {
+    border-top: 1px solid var(--border);
+    margin-top: 10px;
+  }
+
+  .dispatch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 4px;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+
+  .dispatch-who {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 15px;
+  }
+
+  .sent-badge {
+    font-size: 12px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--green-soft);
+    color: var(--green);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .unsent-badge {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--surface-alt);
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .center-card {
+    max-width: 480px;
+    margin: 28px auto;
+    text-align: center;
+    padding: 32px 24px;
+  }
+
+  .event-kicker {
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--accent);
+    margin-bottom: 4px;
+  }
+
+  .event-meta {
+    font-size: 14px;
+    color: var(--muted);
+    margin-bottom: 20px;
+  }
+
+  .big-name {
+    font-size: 36px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    margin: 10px 0 18px;
+    padding: 18px 16px;
+    border-radius: 10px;
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    word-break: break-word;
+  }
+
+  .note-box {
+    text-align: left;
+    background: #fffdf9;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin: 16px 0 22px;
+    font-size: 14px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .note-box .note-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+
+  .footer-note {
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-top: 22px;
+  }
+
+  .footer-note a {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: #fff;
+    padding: 9px 16px;
+    border-radius: 999px;
+    font-size: 13.5px;
+    font-weight: 600;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s;
+    z-index: 50;
+  }
+
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 620px) {
+    input[type="text"], select { font-size: 16px; }
+    .grid-2 { grid-template-columns: 1fr; }
+    .roster-head { display: none; }
+    .roster-row {
+      grid-template-columns: 22px 1fr 118px 34px;
+      background: var(--surface-alt);
+      padding: 8px;
+      border-radius: 8px;
+    }
+    .roster-row .note-input {
+      grid-column: 2 / 5;
+    }
+  }
+
+  /* ---------- PLAYER CHRISTMAS THEME (Active only on #s1. view) ---------- */
+  body.player-mode {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 28px 16px 40px;
+    background: radial-gradient(circle at 50% 0%, #1d4d38 0%, #102e20 55%, #081912 100%);
+    color: #fdfaf3;
+    position: relative;
+    overflow-x: hidden;
+  }
+
+  body.player-mode::before,
+  body.player-mode::after {
+    content: "";
+    position: fixed;
+    inset: -200px 0 0 0;
+    pointer-events: none;
+    z-index: 0;
+    background-repeat: repeat;
+  }
+
+  body.player-mode::before {
+    background-image:
+      radial-gradient(2px 2px at 20px 30px, rgba(255,255,255,0.65), transparent),
+      radial-gradient(2.5px 2.5px at 90px 80px, rgba(255,248,220,0.55), transparent),
+      radial-gradient(1.5px 1.5px at 150px 140px, rgba(255,255,255,0.5), transparent),
+      radial-gradient(2px 2px at 45px 170px, rgba(255,255,255,0.45), transparent);
+    background-size: 200px 200px;
+    animation: snowFall 14s linear infinite;
+  }
+
+  body.player-mode::after {
+    background-image:
+      radial-gradient(3px 3px at 60px 50px, rgba(255,255,255,0.35), transparent),
+      radial-gradient(2px 2px at 180px 120px, rgba(240,215,140,0.35), transparent),
+      radial-gradient(2.5px 2.5px at 120px 210px, rgba(255,255,255,0.3), transparent);
+    background-size: 260px 260px;
+    animation: snowFall 22s linear infinite;
+    animation-delay: -7s;
+  }
+
+  @keyframes snowFall {
+    from { transform: translateY(0); }
+    to   { transform: translateY(200px); }
+  }
+
+  @keyframes unwrapCard {
+    0%   { opacity: 0; transform: translateY(10px) scale(0.97); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    body.player-mode::before,
+    body.player-mode::after { animation: none; }
+    .xmas-unwrap { animation: none; }
+  }
+
+  body.player-mode .wrap {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+  }
+
+  body.player-mode header.top {
+    display: none;
+  }
+
+  .xmas-card {
+    position: relative;
+    max-width: 470px;
+    margin: 0 auto;
+    padding: 36px 28px 30px;
+    text-align: center;
+    background: linear-gradient(180deg, #fffdf8 0%, #f7f0e1 100%);
+    color: #1f1d18;
+    border-radius: 16px;
+    border: 1px solid rgba(212, 175, 55, 0.55);
+    outline: 1px solid rgba(212, 175, 55, 0.45);
+    outline-offset: -9px;
+    box-shadow: 0 22px 55px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+
+  .xmas-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 7px;
+    background: repeating-linear-gradient(
+      -45deg,
+      #a81d18 0 12px,
+      #d4af37 12px 15px,
+      #144a32 15px 27px,
+      #d4af37 27px 30px
+    );
+  }
+
+  .xmas-unwrap {
+    animation: unwrapCard 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .xmas-crest {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 12px;
+  }
+
+  .xmas-kicker {
+    font-size: 12.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: #9b1c1c;
+    margin-bottom: 6px;
+  }
+
+  .xmas-meta {
+    display: inline-block;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #164b34;
+    background: rgba(22, 75, 52, 0.09);
+    border: 1px solid rgba(22, 75, 52, 0.22);
+    padding: 3px 12px;
+    border-radius: 999px;
+    margin-bottom: 18px;
+  }
+
+  .xmas-title {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 28px;
+    font-weight: 700;
+    color: #143829;
+    margin: 4px 0 10px;
+    letter-spacing: -0.01em;
+  }
+
+  .xmas-sub {
+    color: #5c564b;
+    font-size: 14.5px;
+    margin: 0 0 24px;
+    line-height: 1.55;
+  }
+
+  .xmas-name-tag {
+    position: relative;
+    margin: 12px 0 20px;
+    padding: 22px 18px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #133c2a 0%, #1c543b 100%);
+    border: 2px solid #d4af37;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 20px rgba(15, 46, 32, 0.22);
+    color: #fffaf0;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 36px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    word-break: break-word;
+  }
+
+  .xmas-name-tag::before,
+  .xmas-name-tag::after {
+    content: "✦";
+    position: absolute;
+    top: 8px;
+    font-size: 12px;
+    color: #e5c45c;
+    opacity: 0.85;
+  }
+
+  .xmas-name-tag::before { left: 12px; }
+  .xmas-name-tag::after  { right: 12px; }
+
+  .xmas-note {
+    text-align: left;
+    background: #fffcf5;
+    border: 1.5px dashed #c8a44d;
+    border-radius: 10px;
+    padding: 13px 15px;
+    margin: 0 0 22px;
+    font-size: 14px;
+    color: #2c2822;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .xmas-note .note-label {
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #9b1c1c;
+    margin-bottom: 5px;
+  }
+
+  .xmas-btn {
+    background: linear-gradient(180deg, #c22721 0%, #961a16 100%);
+    border: 1px solid #d4af37;
+    color: #fffdf8;
+    padding: 13px 22px;
+    font-size: 15.5px;
+    font-weight: 700;
+    border-radius: 999px;
+    box-shadow: 0 6px 16px rgba(150, 26, 22, 0.28);
+  }
+
+  .xmas-btn:hover:not(:disabled) {
+    background: linear-gradient(180deg, #cf2c26 0%, #a51e19 100%);
+    border-color: #e5c45c;
+  }
+
+  .xmas-btn-ghost {
+    background: transparent;
+    border: 1px solid #c9bfa9;
+    color: #5c564b;
+    border-radius: 999px;
+    padding: 8px 18px;
+    font-size: 13.5px;
+  }
+
+  .xmas-btn-ghost:hover:not(:disabled) {
+    background: rgba(20, 56, 41, 0.06);
+    color: #143829;
+    border-color: #143829;
+  }
+
+  body.player-mode .footer-note {
+    color: rgba(253, 250, 243, 0.72);
+    margin-top: 20px;
+  }
+
+  body.player-mode .footer-note a {
+    color: #f0d78c;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Secret Santa <span class="tag">Serverless</span></h1>
+    <div id="topActions"></div>
+  </header>
+  <main id="app"></main>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+/* ==========================================================================
+   1. PRIMITIVES: UTF-8, Base64URL, CSPRNG, ChaCha20 Stream Mixer + FNV-1a Tag
+   ========================================================================== */
+
+const UTF8_ENC = new TextEncoder();
+const UTF8_DEC = new TextDecoder();
+
+function toBase64Url(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(str) {
+  const clean = str.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = (4 - (clean.length % 4)) % 4;
+  const bin = atob(clean + "=".repeat(pad));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function randBytes(n) {
+  const b = new Uint8Array(n);
+  crypto.getRandomValues(b);
+  return b;
+}
+
+// Unbiased random integer in [0, max)
+function randInt(max) {
+  if (max <= 1) return 0;
+  const limit = 0x100000000 - (0x100000000 % max);
+  const buf = new Uint32Array(1);
+  let x;
+  do {
+    crypto.getRandomValues(buf);
+    x = buf[0];
+  } while (x >= limit);
+  return x % max;
+}
+
+function rotl32(v, c) {
+  return ((v << c) | (v >>> (32 - c))) >>> 0;
+}
+
+function qround(x, a, b, c, d) {
+  x[a] = (x[a] + x[b]) >>> 0; x[d] = rotl32(x[d] ^ x[a], 16);
+  x[c] = (x[c] + x[d]) >>> 0; x[b] = rotl32(x[b] ^ x[c], 12);
+  x[a] = (x[a] + x[b]) >>> 0; x[d] = rotl32(x[d] ^ x[a], 8);
+  x[c] = (x[c] + x[d]) >>> 0; x[b] = rotl32(x[b] ^ x[c], 7);
+}
+
+// ChaCha20 64-byte block seeded by 8-byte nonce + 32-bit domain + block counter
+function chachaBlock(n0, n1, domain, counter) {
+  const st = new Uint32Array([
+    0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+    n0, n1, (n0 ^ 0x9e3779b9) >>> 0, (n1 ^ 0x7f4a7c15) >>> 0,
+    (n0 ^ domain) >>> 0, (n1 ^ 0x85ebca6b) >>> 0, 0xc2b2ae35, domain >>> 0,
+    counter >>> 0, n0, n1, domain >>> 0
+  ]);
+  const wk = new Uint32Array(st);
+  for (let i = 0; i < 10; i++) {
+    qround(wk, 0, 4,  8, 12); qround(wk, 1, 5,  9, 13);
+    qround(wk, 2, 6, 10, 14); qround(wk, 3, 7, 11, 15);
+    qround(wk, 0, 5, 10, 15); qround(wk, 1, 6, 11, 12);
+    qround(wk, 2, 7,  8, 13); qround(wk, 3, 4,  9, 14);
+  }
+  const out = new Uint8Array(64);
+  const dv = new DataView(out.buffer);
+  for (let i = 0; i < 16; i++) dv.setUint32(i * 4, (wk[i] + st[i]) >>> 0, true);
+  return out;
+}
+
+function xorKeystream(data, nonce8, domain) {
+  const nv = new DataView(nonce8.buffer, nonce8.byteOffset, 8);
+  const n0 = nv.getUint32(0, true);
+  const n1 = nv.getUint32(4, true);
+  const out = new Uint8Array(data.length);
+  let ctr = 0;
+  for (let off = 0; off < data.length; off += 64) {
+    const blk = chachaBlock(n0, n1, domain, ctr++);
+    const end = Math.min(64, data.length - off);
+    for (let j = 0; j < end; j++) out[off + j] = data[off + j] ^ blk[j];
+  }
+  return out;
+}
+
+// 32-bit FNV-1a + Murmur3 finalizer for integrity detection
+function integrityTag32(nonce8, payload, domain) {
+  let h = (0x811c9dc5 ^ domain) >>> 0;
+  for (let i = 0; i < 8; i++) {
+    h ^= nonce8[i];
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  for (let i = 0; i < payload.length; i++) {
+    h ^= payload[i];
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+function sealBytes(plaintext, domain) {
+  const nonce = randBytes(8);
+  const tag = integrityTag32(nonce, plaintext, domain);
+  const body = new Uint8Array(plaintext.length + 4);
+  body.set(plaintext, 0);
+  new DataView(body.buffer).setUint32(plaintext.length, tag, true);
+
+  const masked = xorKeystream(body, nonce, domain);
+  const out = new Uint8Array(8 + masked.length);
+  out.set(nonce, 0);
+  out.set(masked, 8);
+  return out;
+}
+
+function openBytes(envelope, domain) {
+  if (!envelope || envelope.length < 13) return null;
+  const nonce = envelope.subarray(0, 8);
+  const body = xorKeystream(envelope.subarray(8), nonce, domain);
+  const plainLen = body.length - 4;
+  const plain = body.subarray(0, plainLen);
+  const gotTag = new DataView(body.buffer, body.byteOffset + plainLen, 4).getUint32(0, true);
+  if (gotTag !== integrityTag32(nonce, plain, domain)) return null;
+  return plain;
+}
+
+/* ==========================================================================
+   2. BINARY WIRE FORMAT: Equal-Length Participant Cards (#s1.) & Backup (#org.)
+   ========================================================================== */
+
+const DOMAIN_CARD = 0x53313031; // "S101"
+const DOMAIN_ORG  = 0x4f524731; // "ORG1"
+
+function clampUtf8(str, maxBytes) {
+  const b = UTF8_ENC.encode((str || "").trim());
+  if (b.length <= maxBytes) return b;
+  // Walk back to valid UTF-8 boundary
+  let len = maxBytes;
+  while (len > 0 && (b[len] & 0xc0) === 0x80) len--;
+  return b.subarray(0, len);
+}
+
+function serializeCardRaw(card) {
+  const titleB = clampUtf8(card.title, 200);
+  const detailsB = clampUtf8(card.details, 200);
+  const giverB = clampUtf8(card.giver, 120);
+  const receiverB = clampUtf8(card.receiver, 120);
+  const noteB = clampUtf8(card.note, 2000);
+
+  const total = 1 + 1 + titleB.length + 1 + detailsB.length + 1 + giverB.length + 1 + receiverB.length + 2 + noteB.length;
+  const buf = new Uint8Array(total);
+  let p = 0;
+  buf[p++] = 1; // version
+  buf[p++] = titleB.length;    buf.set(titleB, p);    p += titleB.length;
+  buf[p++] = detailsB.length;  buf.set(detailsB, p);  p += detailsB.length;
+  buf[p++] = giverB.length;    buf.set(giverB, p);    p += giverB.length;
+  buf[p++] = receiverB.length; buf.set(receiverB, p); p += receiverB.length;
+  buf[p++] = noteB.length & 0xff;
+  buf[p++] = (noteB.length >>> 8) & 0xff;
+  buf.set(noteB, p);
+  return buf;
+}
+
+function parseCardRaw(buf) {
+  if (!buf || buf.length < 7 || buf[0] !== 1) return null;
+  let p = 1;
+  const readU8Str = () => {
+    if (p >= buf.length) return null;
+    const len = buf[p++];
+    if (p + len > buf.length) return null;
+    const s = UTF8_DEC.decode(buf.subarray(p, p + len));
+    p += len;
+    return s;
+  };
+  const title = readU8Str();
+  const details = readU8Str();
+  const giver = readU8Str();
+  const receiver = readU8Str();
+  if (title === null || details === null || giver === null || receiver === null) return null;
+  if (p + 2 > buf.length) return null;
+  const noteLen = buf[p] | (buf[p + 1] << 8);
+  p += 2;
+  if (p + noteLen > buf.length) return null;
+  const note = UTF8_DEC.decode(buf.subarray(p, p + noteLen));
+  p += noteLen;
+  // Remaining bytes must all be 0x00 equal-length padding
+  for (; p < buf.length; p++) {
+    if (buf[p] !== 0) return null;
+  }
+  return { title, details, giver, receiver, note };
+}
+
+// Packs all N assignments with identical byte length so URL length leaks nothing
+function buildSealedBatch(title, details, names, notes, perm) {
+  const n = names.length;
+  const rawCards = new Array(n);
+  let maxBytes = 0;
+  for (let i = 0; i < n; i++) {
+    const target = perm[i];
+    const raw = serializeCardRaw({
+      title,
+      details,
+      giver: names[i],
+      receiver: names[target],
+      note: notes[target] || ""
+    });
+    rawCards[i] = raw;
+    if (raw.length > maxBytes) maxBytes = raw.length;
+  }
+
+  const rawTokens = new Array(n);
+  const items = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const padded = new Uint8Array(maxBytes); // zero-filled
+    padded.set(rawCards[i], 0);
+    const sealed = sealBytes(padded, DOMAIN_CARD);
+    rawTokens[i] = sealed;
+    items[i] = {
+      giver: names[i].trim(),
+      token: toBase64Url(sealed),
+      sent: false
+    };
+  }
+
+  const orgToken = packOrgBackup(title, details, items, rawTokens);
+  return { title: title.trim(), details: details.trim(), items, orgToken };
+}
+
+function decodeCardToken(tokenStr) {
+  try {
+    const env = fromBase64Url(tokenStr);
+    const plain = openBytes(env, DOMAIN_CARD);
+    return parseCardRaw(plain);
+  } catch (_) {
+    return null;
+  }
+}
+
+function packOrgBackup(title, details, items, rawTokens) {
+  const titleB = clampUtf8(title, 200);
+  const detailsB = clampUtf8(details, 200);
+  const giverBs = items.map(it => clampUtf8(it.giver, 120));
+  const tokenLen = rawTokens.length > 0 ? rawTokens[0].length : 0;
+
+  let total = 1 + 1 + titleB.length + 1 + detailsB.length + 1 + 2;
+  for (let i = 0; i < items.length; i++) {
+    total += 1 + giverBs[i].length + tokenLen;
+  }
+
+  const buf = new Uint8Array(total);
+  let p = 0;
+  buf[p++] = 1; // version
+  buf[p++] = titleB.length;   buf.set(titleB, p);   p += titleB.length;
+  buf[p++] = detailsB.length; buf.set(detailsB, p); p += detailsB.length;
+  buf[p++] = items.length;
+  buf[p++] = tokenLen & 0xff;
+  buf[p++] = (tokenLen >>> 8) & 0xff;
+  for (let i = 0; i < items.length; i++) {
+    buf[p++] = giverBs[i].length;
+    buf.set(giverBs[i], p); p += giverBs[i].length;
+    buf.set(rawTokens[i], p); p += tokenLen;
+  }
+  return toBase64Url(sealBytes(buf, DOMAIN_ORG));
+}
+
+function decodeOrgToken(tokenStr) {
+  try {
+    const env = fromBase64Url(tokenStr);
+    const buf = openBytes(env, DOMAIN_ORG);
+    if (!buf || buf.length < 6 || buf[0] !== 1) return null;
+    let p = 1;
+    const readStr = () => {
+      if (p >= buf.length) return null;
+      const len = buf[p++];
+      if (p + len > buf.length) return null;
+      const s = UTF8_DEC.decode(buf.subarray(p, p + len));
+      p += len;
+      return s;
+    };
+    const title = readStr();
+    const details = readStr();
+    if (title === null || details === null || p + 3 > buf.length) return null;
+    const count = buf[p++];
+    const tokenLen = buf[p] | (buf[p + 1] << 8);
+    p += 2;
+    if (count < 3 || tokenLen < 13) return null;
+
+    const items = [];
+    for (let i = 0; i < count; i++) {
+      const giver = readStr();
+      if (giver === null || p + tokenLen > buf.length) return null;
+      const rawTok = buf.subarray(p, p + tokenLen);
+      p += tokenLen;
+      items.push({ giver, token: toBase64Url(rawTok), sent: false });
+    }
+    if (p !== buf.length) return null;
+    return { title, details, items, orgToken: tokenStr };
+  } catch (_) {
+    return null;
+  }
+}
+
+/* ==========================================================================
+   3. SOLVER: Bitmask Compilation + Single-Loop First + MRV Derangement Fallback
+   ========================================================================== */
+
+function groupLabel(g) {
+  if (!g) return "None";
+  return "House " + String.fromCharCode(64 + g);
+}
+
+function buildAllowedMasks(n, groups, pairs) {
+  const fullMask = (1n << BigInt(n)) - 1n;
+  const excluded = new Array(n).fill(0n);
+
+  for (let i = 0; i < n; i++) {
+    excluded[i] |= (1n << BigInt(i)); // never draw self
+    if (groups[i] > 0) {
+      for (let j = 0; j < n; j++) {
+        if (groups[j] === groups[i]) excluded[i] |= (1n << BigInt(j));
+      }
+    }
+  }
+
+  for (const [a, b] of pairs) {
+    if (a >= 0 && a < n && b >= 0 && b < n && a !== b) {
+      excluded[a] |= (1n << BigInt(b));
+      excluded[b] |= (1n << BigInt(a));
+    }
+  }
+
+  return excluded.map(ex => fullMask & ~ex);
+}
+
+function popcountBig(x) {
+  let c = 0;
+  while (x !== 0n) {
+    x &= x - 1n;
+    c++;
+  }
+  return c;
+}
+
+function maskToShuffledIndices(mask, n) {
+  const arr = [];
+  for (let j = 0; j < n; j++) {
+    if ((mask & (1n << BigInt(j))) !== 0n) arr.push(j);
+  }
+  for (let i = arr.length - 1; i > 0; i--) {
+    const k = randInt(i + 1);
+    const tmp = arr[i]; arr[i] = arr[k]; arr[k] = tmp;
+  }
+  return arr;
+}
+
+function solveDraw(names, groups, pairs) {
+  const n = names.length;
+  if (n < 3) {
+    return { ok: false, error: "Add at least 3 participants so pairings stay secret." };
+  }
+  if (n > 64) {
+    return { ok: false, error: "Maximum 64 participants supported." };
+  }
+
+  // Check duplicate blank/identical names
+  const seen = new Set();
+  for (let i = 0; i < n; i++) {
+    const clean = names[i].trim();
+    if (!clean) return { ok: false, error: `Row #${i + 1} needs a participant name.` };
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return { ok: false, error: `Duplicate name "${clean}" — give each person a distinct name.` };
+    seen.add(key);
+  }
+
+  // Fast Pigeonhole check per household
+  const groupCounts = new Map();
+  for (let i = 0; i < n; i++) {
+    if (groups[i] > 0) groupCounts.set(groups[i], (groupCounts.get(groups[i]) || 0) + 1);
+  }
+  for (const [g, count] of groupCounts.entries()) {
+    if (count > n - count) {
+      const needed = 2 * count - n;
+      return {
+        ok: false,
+        error: `${groupLabel(g)} has ${count} of ${n} people — add at least ${needed} more ${needed === 1 ? "person" : "people"} outside ${groupLabel(g)}.`
+      };
+    }
+  }
+
+  const allowed = buildAllowedMasks(n, groups, pairs);
+  let unionReceivers = 0n;
+  for (let i = 0; i < n; i++) {
+    if (allowed[i] === 0n) {
+      return { ok: false, error: `${names[i].trim()} has nobody left they are allowed to draw.` };
+    }
+    unionReceivers |= allowed[i];
+  }
+  for (let j = 0; j < n; j++) {
+    if ((unionReceivers & (1n << BigInt(j))) === 0n) {
+      return { ok: false, error: `Nobody is allowed to draw ${names[j].trim()}.` };
+    }
+  }
+
+  // Tier 1A: Uniform random single-loop sampling (0 -> c1 -> c2 -> ... -> 0)
+  const rest = [];
+  for (let i = 1; i < n; i++) rest.push(i);
+  for (let trial = 0; trial < 2500; trial++) {
+    for (let i = rest.length - 1; i > 0; i--) {
+      const k = randInt(i + 1);
+      const t = rest[i]; rest[i] = rest[k]; rest[k] = t;
+    }
+    if ((allowed[0] & (1n << BigInt(rest[0]))) === 0n) continue;
+    if ((allowed[rest[rest.length - 1]] & 1n) === 0n) continue;
+    let valid = true;
+    for (let i = 0; i < rest.length - 1; i++) {
+      if ((allowed[rest[i]] & (1n << BigInt(rest[i + 1]))) === 0n) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) {
+      const perm = new Array(n);
+      perm[0] = rest[0];
+      for (let i = 0; i < rest.length - 1; i++) perm[rest[i]] = rest[i + 1];
+      perm[rest[rest.length - 1]] = 0;
+      return { ok: true, perm, singleLoop: true };
+    }
+  }
+
+  // Tier 1B: Randomized Hamiltonian cycle DFS for tightly constrained graphs
+  {
+    const path = new Array(n);
+    path[0] = 0;
+    let steps = 0;
+    const dfsCycle = (depth, visitedMask) => {
+      if (++steps > 60000) return false;
+      const prev = path[depth - 1];
+      if (depth === n) {
+        return (allowed[prev] & 1n) !== 0n;
+      }
+      const candMask = allowed[prev] & ~visitedMask;
+      if (candMask === 0n) return false;
+
+      // Quick lookahead: every unvisited node must still have an exit to unvisited or 0
+      const availTargets = (~visitedMask & ((1n << BigInt(n)) - 1n)) | 1n;
+      for (let u = 1; u < n; u++) {
+        const bit = 1n << BigInt(u);
+        if ((visitedMask & bit) === 0n && (allowed[u] & availTargets) === 0n) return false;
+      }
+
+      const cands = maskToShuffledIndices(candMask, n);
+      // Prefer tighter nodes slightly while keeping randomness
+      cands.sort((a, b) => popcountBig(allowed[a] & ~visitedMask) - popcountBig(allowed[b] & ~visitedMask));
+      for (const next of cands) {
+        path[depth] = next;
+        if (dfsCycle(depth + 1, visitedMask | (1n << BigInt(next)))) return true;
+      }
+      return false;
+    };
+
+    if (dfsCycle(1, 1n)) {
+      const perm = new Array(n);
+      for (let i = 0; i < n; i++) perm[path[i]] = path[(i + 1) % n];
+      return { ok: true, perm, singleLoop: true };
+    }
+  }
+
+  // Tier 2: General Derangement fallback (MRV heuristic) when single loop is impossible
+  {
+    const perm = new Array(n).fill(-1);
+    let steps = 0;
+    const dfsMatch = (assignedCount, giverDoneMask, receiverTakenMask) => {
+      if (assignedCount === n) return true;
+      if (++steps > 80000) return false;
+
+      // Pick unassigned giver with Minimum Remaining Values (MRV), random tie-break
+      let bestGiver = -1;
+      let bestCount = 999;
+      let tieCount = 0;
+      for (let i = 0; i < n; i++) {
+        if ((giverDoneMask & (1n << BigInt(i))) !== 0n) continue;
+        const c = popcountBig(allowed[i] & ~receiverTakenMask);
+        if (c === 0) return false;
+        if (c < bestCount) {
+          bestCount = c;
+          bestGiver = i;
+          tieCount = 1;
+        } else if (c === bestCount && randInt(++tieCount) === 0) {
+          bestGiver = i;
+        }
+      }
+
+      const targets = maskToShuffledIndices(allowed[bestGiver] & ~receiverTakenMask, n);
+      const nextGiverMask = giverDoneMask | (1n << BigInt(bestGiver));
+      for (const t of targets) {
+        perm[bestGiver] = t;
+        if (dfsMatch(assignedCount + 1, nextGiverMask, receiverTakenMask | (1n << BigInt(t)))) {
+          return true;
+        }
+      }
+      perm[bestGiver] = -1;
+      return false;
+    };
+
+    if (dfsMatch(0, 0n, 0n)) {
+      return { ok: true, perm, singleLoop: false };
+    }
+  }
+
+  return {
+    ok: false,
+    error: "No valid Secret Santa pairing exists under these exclusion rules. Try relaxing a household or pair rule."
+  };
+}
+
+/* ==========================================================================
+   4. STATE & STORAGE (localStorage Draft + Sealed Dispatch, Zero Plaintext Pairs)
+   ========================================================================== */
+
+const LS_DRAFT    = "ss_draft_v1";
+const LS_DISPATCH = "ss_dispatch_v1";
+
+function defaultDraft() {
+  return {
+    title: "Secret Santa " + new Date().getFullYear(),
+    details: "£50 limit",
+    rows: [
+      { name: "", group: 0, note: "" },
+      { name: "", group: 0, note: "" },
+      { name: "", group: 0, note: "" },
+      { name: "", group: 0, note: "" }
+    ],
+    pairs: [] // array of [idxA, idxB]
+  };
+}
+
+function loadJson(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveJson(key, val) {
+  try {
+    if (val === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(val));
+  } catch (_) {}
+}
+
+let draftState = loadJson(LS_DRAFT) || defaultDraft();
+let dispatchState = loadJson(LS_DISPATCH);
+
+/* ==========================================================================
+   5. UI HELPERS & VIEWS
+   ========================================================================== */
+
+const appEl = document.getElementById("app");
+const topActionsEl = document.getElementById("topActions");
+const toastEl = document.getElementById("toast");
+let toastTimer = null;
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2000);
+}
+
+function baseUrl() {
+  return window.location.href.split("#")[0];
+}
+
+function makeShareUrl(prefix, token) {
+  return `${baseUrl()}#${prefix}.${token}`;
+}
+
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(label || "Copied to clipboard");
+    return true;
+  } catch (_) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+    showToast(label || "Copied to clipboard");
+    return true;
+  }
+}
+
+function esc(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function activeDraftSummary() {
+  // Check feasibility on non-empty rows if >= 3 filled, else check full table when user has started typing
+  const filledIndices = [];
+  for (let i = 0; i < draftState.rows.length; i++) {
+    if (draftState.rows[i].name.trim()) filledIndices.push(i);
+  }
+  if (filledIndices.length === 0) return { ready: false, message: null };
+
+  const indexMap = new Map();
+  filledIndices.forEach((origIdx, newIdx) => indexMap.set(origIdx, newIdx));
+  const names = filledIndices.map(i => draftState.rows[i].name);
+  const groups = filledIndices.map(i => draftState.rows[i].group);
+  const notes = filledIndices.map(i => draftState.rows[i].note);
+  const pairs = [];
+  for (const [a, b] of draftState.pairs) {
+    if (indexMap.has(a) && indexMap.has(b)) {
+      pairs.push([indexMap.get(a), indexMap.get(b)]);
+    }
+  }
+  const res = solveDraw(names, groups, pairs);
+  return { ready: res.ok, res, names, groups, notes, pairs };
+}
+
+/* ---------- VIEW A: ORGANIZER SETUP ---------- */
+function renderSetupView() {
+  document.body.classList.remove("player-mode");
+  topActionsEl.innerHTML = "";
+  if (dispatchState) {
+    const backBtn = document.createElement("button");
+    backBtn.textContent = "Back to Active Links →";
+    backBtn.onclick = () => renderDispatchView(dispatchState);
+    topActionsEl.appendChild(backBtn);
+  } else {
+    const demoBtn = document.createElement("button");
+    demoBtn.textContent = "Load Example";
+    demoBtn.onclick = () => {
+      draftState = {
+        title: "Family Secret Santa " + new Date().getFullYear(),
+        details: "Dec 25 • £50 budget",
+        rows: [
+          { name: "Alice", group: 1, note: "Loves dark roast coffee & wool socks" },
+          { name: "Bob",   group: 1, note: "Sci-fi paperbacks, hot sauce" },
+          { name: "Carol", group: 2, note: "Watercolors, herbal tea" },
+          { name: "Dave",  group: 2, note: "Board games, dark chocolate" },
+          { name: "Eve",   group: 0, note: "Houseplants or candles" },
+          { name: "Frank", group: 0, note: "" }
+        ],
+        pairs: []
+      };
+      saveJson(LS_DRAFT, draftState);
+      renderSetupView();
+    };
+    topActionsEl.appendChild(demoBtn);
+  }
+
+  const maxGroupUsed = draftState.rows.reduce((m, r) => Math.max(m, r.group || 0), 0);
+  const groupOptionCount = Math.min(16, Math.max(4, maxGroupUsed + 2));
+
+  let rowsHtml = "";
+  for (let i = 0; i < draftState.rows.length; i++) {
+    const r = draftState.rows[i];
+    let opts = `<option value="0"${r.group === 0 ? " selected" : ""}>— Solo —</option>`;
+    for (let g = 1; g <= groupOptionCount; g++) {
+      opts += `<option value="${g}"${r.group === g ? " selected" : ""}>${groupLabel(g)}</option>`;
+    }
+    rowsHtml += `
+      <div class="roster-row" data-row="${i}">
+        <span class="idx">${i + 1}.</span>
+        <input type="text" class="name-input" data-idx="${i}" placeholder="Participant name" value="${esc(r.name)}">
+        <select class="group-select" data-idx="${i}" aria-label="Household group">${opts}</select>
+        <input type="text" class="note-input" data-idx="${i}" placeholder="Optional wishlist / size / hint" value="${esc(r.note)}">
+        <button type="button" class="icon-btn del-row" data-idx="${i}" title="Remove row" ${draftState.rows.length <= 3 ? "disabled" : ""}>&times;</button>
+      </div>
+    `;
+  }
+
+  // Custom pair options from named rows
+  let personOpts = `<option value="">Select person…</option>`;
+  draftState.rows.forEach((r, idx) => {
+    if (r.name.trim()) personOpts += `<option value="${idx}">${esc(r.name.trim())}</option>`;
+  });
+
+  let pillsHtml = "";
+  draftState.pairs.forEach(([a, b], pIdx) => {
+    const na = (draftState.rows[a] && draftState.rows[a].name.trim()) || `#${a + 1}`;
+    const nb = (draftState.rows[b] && draftState.rows[b].name.trim()) || `#${b + 1}`;
+    pillsHtml += `
+      <span class="pill">
+        ${esc(na)} &harr; ${esc(nb)}
+        <button type="button" class="del-pair" data-pidx="${pIdx}" title="Remove rule">&times;</button>
+      </span>
+    `;
+  });
+
+  appEl.innerHTML = `
+    <section class="card">
+      <h2>1. Event Details</h2>
+      <div class="grid-2">
+        <div>
+          <label class="field" for="evTitle">Event Name</label>
+          <input id="evTitle" type="text" placeholder="e.g. Family Secret Santa 2026" value="${esc(draftState.title)}">
+        </div>
+        <div>
+          <label class="field" for="evDetails">Date &amp; Budget</label>
+          <input id="evDetails" type="text" placeholder="e.g. Dec 25 • £50 limit" value="${esc(draftState.details)}">
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Participants &amp; Households</h2>
+      <p class="sub">People assigned to the same <strong>House</strong> (couples/roommates) will never draw each other. Press <strong>Enter</strong> to jump to the next row.</p>
+      <div class="roster-head">
+        <span></span>
+        <span>Name</span>
+        <span>Household</span>
+        <span>Gift Note / Wishlist (shown to their Santa)</span>
+        <span></span>
+      </div>
+      <div id="rosterContainer">${rowsHtml}</div>
+      <div class="btn-row" style="margin-top: 10px;">
+        <button type="button" id="addRowBtn">+ Add Person</button>
+        <button type="button" id="resetDraftBtn">Clear Form</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. Extra Pair Exclusions <span style="font-weight:400;color:var(--muted);font-size:13px;">(Optional)</span></h2>
+      <p class="sub">Block any two specific people outside a household from drawing each other.</p>
+      <div class="pair-bar">
+        <select id="pairA" aria-label="First person">${personOpts}</select>
+        <span style="color:var(--muted);font-weight:700;">&harr;</span>
+        <select id="pairB" aria-label="Second person">${personOpts}</select>
+        <button type="button" id="addPairBtn">Add Exclusion</button>
+      </div>
+      <div class="pills" id="pairPills">${pillsHtml}</div>
+    </section>
+
+    <div id="statusBanner"></div>
+
+    <div class="btn-row" style="justify-content: space-between;">
+      <span style="font-size:13px;color:var(--muted);">100% browser-only — names and links never touch a server.</span>
+      <button type="button" class="primary" id="generateBtn">Lock &amp; Generate Secret Links</button>
+    </div>
+  `;
+
+  updateLiveValidation();
+
+  // Wire events without full re-render on typing so cursor stays put
+  document.getElementById("evTitle").addEventListener("input", e => {
+    draftState.title = e.target.value;
+    saveJson(LS_DRAFT, draftState);
+  });
+  document.getElementById("evDetails").addEventListener("input", e => {
+    draftState.details = e.target.value;
+    saveJson(LS_DRAFT, draftState);
+  });
+
+  appEl.querySelectorAll(".name-input").forEach(inp => {
+    const idx = Number(inp.dataset.idx);
+    inp.addEventListener("input", () => {
+      draftState.rows[idx].name = inp.value;
+      saveJson(LS_DRAFT, draftState);
+      refreshPairDropdownLabels();
+      updateLiveValidation();
+    });
+    inp.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        focusOrCreateRow(idx + 1);
+      }
+    });
+  });
+
+  appEl.querySelectorAll(".note-input").forEach(inp => {
+    const idx = Number(inp.dataset.idx);
+    inp.addEventListener("input", () => {
+      draftState.rows[idx].note = inp.value;
+      saveJson(LS_DRAFT, draftState);
+    });
+    inp.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        focusOrCreateRow(idx + 1);
+      }
+    });
+  });
+
+  appEl.querySelectorAll(".group-select").forEach(sel => {
+    const idx = Number(sel.dataset.idx);
+    sel.addEventListener("change", () => {
+      draftState.rows[idx].group = Number(sel.value);
+      saveJson(LS_DRAFT, draftState);
+      renderSetupView();
+    });
+  });
+
+  appEl.querySelectorAll(".del-row").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.idx);
+      draftState.rows.splice(idx, 1);
+      draftState.pairs = draftState.pairs
+        .filter(([a, b]) => a !== idx && b !== idx)
+        .map(([a, b]) => [a > idx ? a - 1 : a, b > idx ? b - 1 : b]);
+      saveJson(LS_DRAFT, draftState);
+      renderSetupView();
+    });
+  });
+
+  document.getElementById("addRowBtn").addEventListener("click", () => {
+    draftState.rows.push({ name: "", group: 0, note: "" });
+    saveJson(LS_DRAFT, draftState);
+    renderSetupView();
+    const inputs = appEl.querySelectorAll(".name-input");
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  });
+
+  document.getElementById("resetDraftBtn").addEventListener("click", () => {
+    if (!confirm("Clear all entered names and rules?")) return;
+    draftState = defaultDraft();
+    saveJson(LS_DRAFT, draftState);
+    renderSetupView();
+  });
+
+  document.getElementById("addPairBtn").addEventListener("click", () => {
+    const va = document.getElementById("pairA").value;
+    const vb = document.getElementById("pairB").value;
+    if (va === "" || vb === "") return showToast("Pick two participants first");
+    const a = Number(va), b = Number(vb);
+    if (a === b) return showToast("Pick two different people");
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    if (!draftState.pairs.some(([x, y]) => Math.min(x, y) === lo && Math.max(x, y) === hi)) {
+      draftState.pairs.push([lo, hi]);
+      saveJson(LS_DRAFT, draftState);
+      renderSetupView();
+    }
+  });
+
+  appEl.querySelectorAll(".del-pair").forEach(btn => {
+    btn.addEventListener("click", () => {
+      draftState.pairs.splice(Number(btn.dataset.pidx), 1);
+      saveJson(LS_DRAFT, draftState);
+      renderSetupView();
+    });
+  });
+
+  document.getElementById("generateBtn").addEventListener("click", () => {
+    const check = activeDraftSummary();
+    if (!check.res || !check.res.ok) {
+      showToast((check.res && check.res.error) || "Enter at least 3 participants");
+      return;
+    }
+    if (dispatchState && !confirm("Generate a brand new Secret Santa draw? Any links copied from the previous draw should not be mixed with the new ones.")) {
+      return;
+    }
+    // Run a fresh draw right now and discard raw permutation immediately after sealing
+    const fresh = solveDraw(check.names, check.groups, check.pairs);
+    if (!fresh.ok) {
+      updateLiveValidation();
+      return;
+    }
+    const sealed = buildSealedBatch(
+      draftState.title || "Secret Santa",
+      draftState.details || "",
+      check.names,
+      check.notes,
+      fresh.perm
+    );
+    sealed.singleLoop = fresh.singleLoop;
+    dispatchState = sealed;
+    saveJson(LS_DISPATCH, dispatchState);
+    renderDispatchView(dispatchState);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+}
+
+function focusOrCreateRow(targetIdx) {
+  if (targetIdx >= draftState.rows.length) {
+    draftState.rows.push({ name: "", group: 0, note: "" });
+    saveJson(LS_DRAFT, draftState);
+    renderSetupView();
+  }
+  const inputs = appEl.querySelectorAll(".name-input");
+  if (inputs[targetIdx]) inputs[targetIdx].focus();
+}
+
+function refreshPairDropdownLabels() {
+  const selA = document.getElementById("pairA");
+  const selB = document.getElementById("pairB");
+  if (!selA || !selB) return;
+  const curA = selA.value, curB = selB.value;
+  let opts = `<option value="">Select person…</option>`;
+  draftState.rows.forEach((r, idx) => {
+    if (r.name.trim()) opts += `<option value="${idx}">${esc(r.name.trim())}</option>`;
+  });
+  selA.innerHTML = opts; selA.value = curA;
+  selB.innerHTML = opts; selB.value = curB;
+}
+
+function updateLiveValidation() {
+  const banner = document.getElementById("statusBanner");
+  const btn = document.getElementById("generateBtn");
+  if (!banner || !btn) return;
+  const check = activeDraftSummary();
+  if (!check.res) {
+    banner.innerHTML = "";
+    btn.disabled = true;
+    return;
+  }
+  if (!check.res.ok) {
+    banner.innerHTML = `<div class="banner warn">${esc(check.res.error)}</div>`;
+    btn.disabled = true;
+  } else {
+    banner.innerHTML = `<div class="banner ok">Ready: ${check.names.length} participants verified (${check.res.singleLoop ? "single full-group loop possible" : "valid pairing verified"}).</div>`;
+    btn.disabled = false;
+  }
+}
+
+function supportsMobileWebShare(sampleUrl) {
+  // Chromium on Windows exposes navigator.share via UWP DataTransferManager,
+  // which can crash the renderer ("Aw, Snap!") on file:// URLs or desktop COM hooks.
+  // Restrict native share strictly to mobile OSes over http(s) validated by canShare().
+  const proto = window.location.protocol;
+  if (proto !== "http:" && proto !== "https:") return false;
+  if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "")) return false;
+  if (typeof navigator.share !== "function" || typeof navigator.canShare !== "function") return false;
+  try {
+    return navigator.canShare({ title: "Secret Santa", text: "Secret Santa link", url: sampleUrl });
+  } catch (_) {
+    return false;
+  }
+}
+
+/* ---------- VIEW B: ORGANIZER DISPATCH ---------- */
+function renderDispatchView(batch, fromOrgHash) {
+  document.body.classList.remove("player-mode");
+  topActionsEl.innerHTML = "";
+  const editBtn = document.createElement("button");
+  editBtn.textContent = "Edit Roster / Redraw";
+  editBtn.onclick = () => {
+    if (window.location.hash) history.replaceState(null, "", baseUrl());
+    renderSetupView();
+  };
+  const newBtn = document.createElement("button");
+  newBtn.textContent = "New Draw";
+  newBtn.onclick = () => {
+    if (!confirm("Clear saved links from this browser and start fresh?")) return;
+    dispatchState = null;
+    saveJson(LS_DISPATCH, null);
+    if (window.location.hash) history.replaceState(null, "", baseUrl());
+    renderSetupView();
+  };
+  topActionsEl.append(editBtn, newBtn);
+
+  const sentCount = batch.items.filter(it => it.sent).length;
+  const sampleUrl = makeShareUrl("s1", batch.items[0].token);
+  const canWebShare = supportsMobileWebShare(sampleUrl);
+  const isLocalFile = window.location.protocol === "file:";
+
+  let listHtml = "";
+  batch.items.forEach((it, idx) => {
+    const badgeClass = it.sent ? "sent-badge" : "unsent-badge";
+    const badgeText = it.sent ? "Sent ✓" : "Unsent";
+    listHtml += `
+      <div class="dispatch-row">
+        <div class="dispatch-who">
+          <span>${esc(it.giver)}</span>
+          <span class="${badgeClass} toggle-sent" data-idx="${idx}" title="Click to toggle sent status">${badgeText}</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="copy-link" data-idx="${idx}">Copy Link</button>
+          <button type="button" class="copy-msg" data-idx="${idx}">Copy Message</button>
+          ${canWebShare ? `<button type="button" class="share-native" data-idx="${idx}">Share…</button>` : ""}
+        </div>
+      </div>
+    `;
+  });
+
+  appEl.innerHTML = `
+    ${isLocalFile ? `<div class="banner warn"><strong>Local <code>file://</code> mode:</strong> Copied links work in tabs on this computer for testing. Host <code>index.html</code> on any static <code>https://</code> URL before sending links to other people.</div>` : ""}
+    ${fromOrgHash ? `<div class="banner ok">Loaded Organizer Backup Link — you can re-copy anyone's assignment below without seeing pairings.</div>` : ""}
+    <section class="card">
+      <h2>Send Private Links — ${esc(batch.title)}</h2>
+      <p class="sub">
+        ${batch.details ? `${esc(batch.details)} &bull; ` : ""}
+        <strong>${sentCount} of ${batch.items.length}</strong> sent &bull;
+        Every link is padded to the exact same length (${sampleUrl.length} chars) so nothing leaks who drew whom.
+      </p>
+      <div class="dispatch-list">${listHtml}</div>
+    </section>
+
+    <section class="card">
+      <h2>Organizer Recovery Backup</h2>
+      <p class="sub">Need to re-send Uncle Bob's link two weeks from now on another device? Save or bookmark this single Organizer Link. Pairings stay sealed inside.</p>
+      <div class="btn-row">
+        <button type="button" id="copyOrgLinkBtn">Copy Organizer Backup Link</button>
+        <button type="button" id="bookmarkOrgBtn">Put Backup Link in Address Bar</button>
+      </div>
+    </section>
+  `;
+
+  const markSent = (idx, forceVal) => {
+    batch.items[idx].sent = forceVal !== undefined ? forceVal : !batch.items[idx].sent;
+    if (dispatchState === batch) saveJson(LS_DISPATCH, dispatchState);
+    renderDispatchView(batch, fromOrgHash);
+  };
+
+  appEl.querySelectorAll(".toggle-sent").forEach(el => {
+    el.addEventListener("click", () => markSent(Number(el.dataset.idx)));
+  });
+
+  appEl.querySelectorAll(".copy-link").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.idx);
+      const it = batch.items[idx];
+      await copyText(makeShareUrl("s1", it.token), `Copied link for ${it.giver}`);
+      markSent(idx, true);
+    });
+  });
+
+  appEl.querySelectorAll(".copy-msg").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.idx);
+      const it = batch.items[idx];
+      const url = makeShareUrl("s1", it.token);
+      const msg = `Hi ${it.giver}! Here is your personal Secret Santa link for ${batch.title}${batch.details ? ` (${batch.details})` : ""}:\n${url}`;
+      await copyText(msg, `Copied message for ${it.giver}`);
+      markSent(idx, true);
+    });
+  });
+
+  appEl.querySelectorAll(".share-native").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.idx);
+      const it = batch.items[idx];
+      const url = makeShareUrl("s1", it.token);
+      try {
+        await navigator.share({
+          title: batch.title,
+          text: `Hi ${it.giver}! Tap to reveal your Secret Santa assignment for ${batch.title}:`,
+          url
+        });
+        markSent(idx, true);
+      } catch (_) {}
+    });
+  });
+
+  document.getElementById("copyOrgLinkBtn").addEventListener("click", () => {
+    copyText(makeShareUrl("org", batch.orgToken), "Copied Organizer Backup Link");
+  });
+
+  document.getElementById("bookmarkOrgBtn").addEventListener("click", () => {
+    history.replaceState(null, "", `#org.${batch.orgToken}`);
+    showToast("Backup URL placed in address bar — bookmark this page!");
+  });
+}
+
+/* ---------- VIEW C: PARTICIPANT GATE & REVEAL (#s1.) ---------- */
+const SVG_WAX_SEAL = `
+  <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
+    <circle cx="28" cy="28" r="25" fill="#9e1b17" stroke="#d4af37" stroke-width="2"/>
+    <circle cx="28" cy="28" r="20" fill="none" stroke="rgba(240,215,140,0.55)" stroke-width="1" stroke-dasharray="3 2"/>
+    <path d="M28 13v30M13 28h30M17.5 17.5l21 21M38.5 17.5l-21 21" stroke="#f5dfa0" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="28" cy="28" r="4.5" fill="#d4af37"/>
+  </svg>`;
+
+const SVG_HOLLY = `
+  <svg width="74" height="36" viewBox="0 0 74 36" aria-hidden="true">
+    <path d="M37 22 C29 10, 14 9, 6 19 C15 21, 18 28, 12 32 C22 33, 31 28, 37 22 Z" fill="#185a3c" stroke="#0f3a26" stroke-width="1.2"/>
+    <path d="M37 22 C45 10, 60 9, 68 19 C59 21, 56 28, 62 32 C52 33, 43 28, 37 22 Z" fill="#1e6b48" stroke="#0f3a26" stroke-width="1.2"/>
+    <circle cx="37" cy="21" r="4.6" fill="#c22721" stroke="#7d1410" stroke-width="1"/>
+    <circle cx="31.5" cy="25" r="4" fill="#a81d18" stroke="#7d1410" stroke-width="1"/>
+    <circle cx="42.5" cy="25" r="4" fill="#a81d18" stroke="#7d1410" stroke-width="1"/>
+    <circle cx="35.6" cy="19.6" r="1.2" fill="#f9b5b2"/>
+  </svg>`;
+
+function renderParticipantView(card, revealed) {
+  document.body.classList.add("player-mode");
+  topActionsEl.innerHTML = "";
+
+  if (!card) {
+    appEl.innerHTML = `
+      <section class="xmas-card">
+        <div class="xmas-crest">${SVG_WAX_SEAL}</div>
+        <div class="xmas-kicker">Invalid Link</div>
+        <h2 class="xmas-title">This envelope looks incomplete</h2>
+        <p class="xmas-sub">Make sure you copied the entire URL including everything after the <code>#</code> symbol, or ask the organizer to re-send your link.</p>
+        <button type="button" class="xmas-btn-ghost" onclick="window.location.hash='';">Create a New Secret Santa</button>
+      </section>
+    `;
+    return;
+  }
+
+  if (!revealed) {
+    appEl.innerHTML = `
+      <section class="xmas-card">
+        <div class="xmas-crest">${SVG_WAX_SEAL}</div>
+        <div class="xmas-kicker">${esc(card.title)}</div>
+        ${card.details ? `<div class="xmas-meta">${esc(card.details)}</div>` : `<div style="height:8px;"></div>`}
+        <h2 class="xmas-title">For ${esc(card.giver)}</h2>
+        <p class="xmas-sub">
+          Your private Secret Santa envelope is sealed and ready.<br>
+          <strong>If you are not ${esc(card.giver)}, close this tab now</strong> so nothing is spoiled!
+        </p>
+        <button type="button" class="xmas-btn" id="revealBtn">Open Envelope &amp; Reveal</button>
+      </section>
+      <div class="footer-note">Want to run your own draw? <a href="${esc(baseUrl())}">Create a Secret Santa</a></div>
+    `;
+    document.getElementById("revealBtn").addEventListener("click", () => {
+      renderParticipantView(card, true);
+    });
+    return;
+  }
+
+  appEl.innerHTML = `
+    <section class="xmas-card xmas-unwrap">
+      <div class="xmas-crest">${SVG_HOLLY}</div>
+      <div class="xmas-kicker">${esc(card.title)}</div>
+      ${card.details ? `<div class="xmas-meta">${esc(card.details)}</div>` : `<div style="height:8px;"></div>`}
+      <div style="font-size:14.5px;color:#5c564b;">${esc(card.giver)}, you are Secret Santa for:</div>
+      <div class="xmas-name-tag">${esc(card.receiver)}</div>
+      ${card.note
+        ? `<div class="xmas-note"><div class="note-label">${esc(card.receiver)}'s Wishlist / Gift Hint</div>${esc(card.note)}</div>`
+        : `<p style="font-size:13.5px;color:#6e685c;margin:0 0 22px;">No specific wishlist note was included for ${esc(card.receiver)}.</p>`
+      }
+      <button type="button" class="xmas-btn-ghost" id="hideBtn">Re-seal Envelope</button>
+    </section>
+    <div class="footer-note">Keep your message link handy if you want to peek at your assignment again later.</div>
+  `;
+  document.getElementById("hideBtn").addEventListener("click", () => {
+    renderParticipantView(card, false);
+  });
+}
+
+/* ==========================================================================
+   6. ENTRY ROUTING (Single "if" on window.location.hash)
+   ========================================================================== */
+
+function cleanHashToken(raw) {
+  let s = raw || "";
+  try { s = decodeURIComponent(s); } catch (_) {}
+  return s.trim().replace(/[^A-Za-z0-9\-_]+$/, "");
+}
+
+function route() {
+  const hash = (window.location.hash || "").trim();
+  if (hash.startsWith("#s1.")) {
+    const card = decodeCardToken(cleanHashToken(hash.slice(4)));
+    renderParticipantView(card, false);
+    return;
+  }
+  if (hash.startsWith("#org.")) {
+    const orgToken = cleanHashToken(hash.slice(5));
+    const orgBatch = decodeOrgToken(orgToken);
+    if (orgBatch) {
+      dispatchState = orgBatch;
+      saveJson(LS_DISPATCH, dispatchState);
+      renderDispatchView(orgBatch, true);
+      return;
+    }
+    renderParticipantView(null, false);
+    return;
+  }
+  if (dispatchState && dispatchState.items && dispatchState.items.length >= 3) {
+    renderDispatchView(dispatchState, false);
+  } else {
+    renderSetupView();
+  }
+}
+
+window.addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>
