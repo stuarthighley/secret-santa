@@ -101,6 +101,12 @@
     gap: 12px;
   }
 
+  .grid-3 {
+    display: grid;
+    grid-template-columns: 1.3fr 0.9fr 1fr;
+    gap: 12px;
+  }
+
   label.field {
     display: block;
     font-size: 12px;
@@ -109,7 +115,7 @@
     margin-bottom: 4px;
   }
 
-  input[type="text"], select {
+  input[type="text"], input[type="date"], select {
     width: 100%;
     padding: 9px 11px;
     font: inherit;
@@ -122,7 +128,7 @@
     transition: border-color 0.12s;
   }
 
-  input[type="text"]:focus, select:focus {
+  input[type="text"]:focus, input[type="date"]:focus, select:focus {
     border-color: var(--ink);
   }
 
@@ -420,8 +426,8 @@
   .toast.show { opacity: 1; }
 
   @media (max-width: 620px) {
-    input[type="text"], select { font-size: 16px; }
-    .grid-2 { grid-template-columns: 1fr; }
+    input[type="text"], input[type="date"], select { font-size: 16px; }
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
     .roster-head { display: none; }
     .roster-row {
       grid-template-columns: 22px 1fr 118px 34px;
@@ -664,6 +670,82 @@
     border-color: #143829;
   }
 
+  .xmas-note a {
+    color: #164b34;
+    font-weight: 600;
+    text-decoration: underline;
+    word-break: break-all;
+  }
+
+  .xmas-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 6px;
+  }
+
+  .xmas-btn-cal {
+    background: #144a32;
+    border: 1px solid #d4af37;
+    color: #fffdf8;
+    border-radius: 999px;
+    padding: 9px 18px;
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+
+  .xmas-btn-cal:hover:not(:disabled) {
+    background: #1a5e40;
+    border-color: #e5c45c;
+  }
+
+  .reveal-svg-wrap {
+    margin: 16px auto 12px;
+    max-width: 520px;
+    background: linear-gradient(180deg, #0f2c1f 0%, #143829 100%);
+    border-radius: 12px;
+    border: 1px solid #d4af37;
+    padding: 12px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.1);
+  }
+
+  .reveal-svg-wrap svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .reveal-chain-text {
+    font-size: 13.5px;
+    color: var(--ink);
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 10px 0 14px;
+    line-height: 1.6;
+  }
+
+  .reveal-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  .reveal-pair {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: #fffdf9;
+    border: 1px solid var(--border);
+    font-size: 13.5px;
+  }
+
   body.player-mode .footer-note {
     color: rgba(253, 250, 243, 0.72);
     margin-top: 20px;
@@ -824,6 +906,29 @@ function openBytes(envelope, domain) {
 
 const DOMAIN_CARD = 0x53313031; // "S101"
 const DOMAIN_ORG  = 0x4f524731; // "ORG1"
+const DATE_EPOCH_MS = Date.UTC(2020, 0, 1);
+
+function encodeDateU16(isoDate) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return 0;
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const ms = Date.UTC(y, m - 1, d);
+  const dt = new Date(ms);
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return 0;
+  const days = Math.round((ms - DATE_EPOCH_MS) / 86400000) + 1;
+  return days >= 1 && days <= 65535 ? days : 0;
+}
+
+function decodeDateU16(days) {
+  if (!days || days < 1) return "";
+  return new Date(DATE_EPOCH_MS + (days - 1) * 86400000).toISOString().slice(0, 10);
+}
+
+function formatDisplayDate(isoDate) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return "";
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  return `${d} ${months[m - 1] || ""} ${y}`;
+}
 
 function clampUtf8(str, maxBytes) {
   const b = UTF8_ENC.encode((str || "").trim());
@@ -840,11 +945,14 @@ function serializeCardRaw(card) {
   const giverB = clampUtf8(card.giver, 120);
   const receiverB = clampUtf8(card.receiver, 120);
   const noteB = clampUtf8(card.note, 2000);
+  const dateDays = encodeDateU16(card.eventDate || "");
 
-  const total = 1 + 1 + titleB.length + 1 + detailsB.length + 1 + giverB.length + 1 + receiverB.length + 2 + noteB.length;
+  const total = 1 + 2 + 1 + titleB.length + 1 + detailsB.length + 1 + giverB.length + 1 + receiverB.length + 2 + noteB.length;
   const buf = new Uint8Array(total);
   let p = 0;
-  buf[p++] = 1; // version
+  buf[p++] = 2; // version 2 (embeds 2-byte dateDays)
+  buf[p++] = dateDays & 0xff;
+  buf[p++] = (dateDays >>> 8) & 0xff;
   buf[p++] = titleB.length;    buf.set(titleB, p);    p += titleB.length;
   buf[p++] = detailsB.length;  buf.set(detailsB, p);  p += detailsB.length;
   buf[p++] = giverB.length;    buf.set(giverB, p);    p += giverB.length;
@@ -856,8 +964,17 @@ function serializeCardRaw(card) {
 }
 
 function parseCardRaw(buf) {
-  if (!buf || buf.length < 7 || buf[0] !== 1) return null;
+  if (!buf || buf.length < 7) return null;
+  const ver = buf[0];
+  if (ver !== 1 && ver !== 2) return null;
   let p = 1;
+  let eventDate = "";
+  if (ver === 2) {
+    if (p + 2 > buf.length) return null;
+    const dateDays = buf[p] | (buf[p + 1] << 8);
+    p += 2;
+    eventDate = decodeDateU16(dateDays);
+  }
   const readU8Str = () => {
     if (p >= buf.length) return null;
     const len = buf[p++];
@@ -881,11 +998,11 @@ function parseCardRaw(buf) {
   for (; p < buf.length; p++) {
     if (buf[p] !== 0) return null;
   }
-  return { title, details, giver, receiver, note };
+  return { title, details, eventDate, giver, receiver, note };
 }
 
 // Packs all N assignments with identical byte length so URL length leaks nothing
-function buildSealedBatch(title, details, names, notes, perm) {
+function buildSealedBatch(title, details, names, notes, perm, eventDate) {
   const n = names.length;
   const rawCards = new Array(n);
   let maxBytes = 0;
@@ -894,6 +1011,7 @@ function buildSealedBatch(title, details, names, notes, perm) {
     const raw = serializeCardRaw({
       title,
       details,
+      eventDate: eventDate || "",
       giver: names[i],
       receiver: names[target],
       note: notes[target] || ""
@@ -917,7 +1035,7 @@ function buildSealedBatch(title, details, names, notes, perm) {
   }
 
   const orgToken = packOrgBackup(title, details, items, rawTokens);
-  return { title: title.trim(), details: details.trim(), items, orgToken };
+  return { title: title.trim(), details: details.trim(), eventDate: eventDate || "", items, orgToken };
 }
 
 function decodeCardToken(tokenStr) {
@@ -1215,8 +1333,10 @@ const LS_DRAFT    = "ss_draft_v1";
 const LS_DISPATCH = "ss_dispatch_v1";
 
 function defaultDraft() {
+  const yr = new Date().getFullYear();
   return {
-    title: "Secret Santa " + new Date().getFullYear(),
+    title: "Secret Santa " + yr,
+    eventDate: `${yr}-12-25`,
     details: "£50 limit",
     rows: [
       { name: "", group: 0, note: "" },
@@ -1298,6 +1418,79 @@ function esc(s) {
     .replace(/"/g, "&quot;");
 }
 
+function formatNoteHtml(note) {
+  return esc(note).replace(
+    /(https?:\/\/[^\s<>"')]+)/g,
+    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
+  );
+}
+
+function icsEscape(s) {
+  return String(s || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\r?\n/g, "\\n")
+    .replace(/,/g, "\\,")
+    .replace(/;/g, "\\;");
+}
+
+function buildIcsContent(card, shareUrl) {
+  if (!card || !card.eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(card.eventDate)) return null;
+  const [y, m, d] = card.eventDate.split("-").map(Number);
+  const startStr = `${String(y).padStart(4, "0")}${String(m).padStart(2, "0")}${String(d).padStart(2, "0")}`;
+  const nextDay = new Date(Date.UTC(y, m - 1, d + 1));
+  const endStr = `${nextDay.getUTCFullYear()}${String(nextDay.getUTCMonth() + 1).padStart(2, "0")}${String(nextDay.getUTCDate()).padStart(2, "0")}`;
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  const uid = `ss-${startStr}-${toBase64Url(randBytes(6))}@secret-santa`;
+
+  const descLines = [
+    card.details ? `Details: ${card.details}` : "",
+    "Your Secret Santa recipient is kept private inside your personal envelope link:",
+    shareUrl
+  ].filter(Boolean).join("\n");
+
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Serverless Secret Santa//EN",
+    "CALSCALE:GREGORIAN",
+    "BEGIN:VEVENT",
+    `UID:${uid}`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${startStr}`,
+    `DTEND;VALUE=DATE:${endStr}`,
+    `SUMMARY:${icsEscape(card.title || "Secret Santa Gift Exchange")}`,
+    `DESCRIPTION:${icsEscape(descLines)}`,
+    "BEGIN:VALARM",
+    "TRIGGER:-P7D",
+    "ACTION:DISPLAY",
+    `DESCRIPTION:${icsEscape("1 week until " + (card.title || "Secret Santa") + "!")}`,
+    "END:VALARM",
+    "BEGIN:VALARM",
+    "TRIGGER:-P1D",
+    "ACTION:DISPLAY",
+    `DESCRIPTION:${icsEscape("Tomorrow is " + (card.title || "Secret Santa") + "!")}`,
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    ""
+  ].join("\r\n");
+}
+
+function downloadCalendarIcs(card, shareUrl) {
+  const ics = buildIcsContent(card, shareUrl);
+  if (!ics) return;
+  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = blobUrl;
+  a.download = `secret-santa-${card.eventDate}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  showToast("Calendar reminder downloaded (.ics)");
+}
+
 function activeDraftSummary() {
   // Check feasibility on non-empty rows if >= 3 filled, else check full table when user has started typing
   const filledIndices = [];
@@ -1334,9 +1527,11 @@ function renderSetupView() {
     const demoBtn = document.createElement("button");
     demoBtn.textContent = "Load Example";
     demoBtn.onclick = () => {
+      const yr = new Date().getFullYear();
       draftState = {
-        title: "Family Secret Santa " + new Date().getFullYear(),
-        details: "Dec 25 • £50 budget",
+        title: "Family Secret Santa " + yr,
+        eventDate: `${yr}-12-25`,
+        details: "£50 budget",
         rows: [
           { name: "Alice", group: 1, note: "Loves dark roast coffee & wool socks" },
           { name: "Bob",   group: 1, note: "Sci-fi paperbacks, hot sauce" },
@@ -1395,14 +1590,18 @@ function renderSetupView() {
   appEl.innerHTML = `
     <section class="card">
       <h2>1. Event Details</h2>
-      <div class="grid-2">
+      <div class="grid-3">
         <div>
           <label class="field" for="evTitle">Event Name</label>
           <input id="evTitle" type="text" placeholder="e.g. Family Secret Santa 2026" value="${esc(draftState.title)}">
         </div>
         <div>
-          <label class="field" for="evDetails">Date &amp; Budget</label>
-          <input id="evDetails" type="text" placeholder="e.g. Dec 25 • £50 limit" value="${esc(draftState.details)}">
+          <label class="field" for="evDate">Exchange Date (for Calendar)</label>
+          <input id="evDate" type="date" value="${esc(draftState.eventDate || "")}">
+        </div>
+        <div>
+          <label class="field" for="evDetails">Budget / Note</label>
+          <input id="evDetails" type="text" placeholder="e.g. £50 limit" value="${esc(draftState.details)}">
         </div>
       </div>
     </section>
@@ -1449,6 +1648,10 @@ function renderSetupView() {
   // Wire events without full re-render on typing so cursor stays put
   document.getElementById("evTitle").addEventListener("input", e => {
     draftState.title = e.target.value;
+    saveJson(LS_DRAFT, draftState);
+  });
+  document.getElementById("evDate").addEventListener("input", e => {
+    draftState.eventDate = e.target.value;
     saveJson(LS_DRAFT, draftState);
   });
   document.getElementById("evDetails").addEventListener("input", e => {
@@ -1564,7 +1767,8 @@ function renderSetupView() {
       draftState.details || "",
       check.names,
       check.notes,
-      fresh.perm
+      fresh.perm,
+      draftState.eventDate || ""
     );
     sealed.singleLoop = fresh.singleLoop;
     dispatchState = sealed;
@@ -1697,6 +1901,14 @@ function renderDispatchView(batch, fromOrgHash) {
         <button type="button" id="bookmarkOrgBtn">Put Backup Link in Address Bar</button>
       </div>
     </section>
+
+    <section class="card" id="grandRevealCard">
+      <h2>Post-Event Grand Reveal</h2>
+      <p class="sub">Once presents have been unwrapped, unlock the full Secret Santa circle to see who had whom.</p>
+      <div id="grandRevealBody">
+        <button type="button" id="armRevealBtn">Reveal Full Gift Chain…</button>
+      </div>
+    </section>
   `;
 
   const markSent = (idx, forceVal) => {
@@ -1753,6 +1965,124 @@ function renderDispatchView(batch, fromOrgHash) {
     history.replaceState(null, "", `#org.${batch.orgToken}`);
     showToast("Backup URL placed in address bar — bookmark this page!");
   });
+
+  // Two-step Grand Reveal (never exposes pairings until explicitly confirmed twice)
+  const revealBody = document.getElementById("grandRevealBody");
+  const renderSealedRevealControl = () => {
+    revealBody.innerHTML = `<button type="button" id="armRevealBtn">Reveal Full Gift Chain…</button>`;
+    document.getElementById("armRevealBtn").addEventListener("click", renderArmedRevealControl);
+  };
+  const renderArmedRevealControl = () => {
+    revealBody.innerHTML = `
+      <div class="banner warn" style="margin-bottom:10px;">
+        <strong>Spoiler warning:</strong> This will display every Secret Santa pairing on screen right now. Only continue if the gift exchange is over!
+      </div>
+      <div class="btn-row">
+        <button type="button" class="primary" id="confirmRevealBtn">Yes, Show Full Gift Chain</button>
+        <button type="button" id="cancelRevealBtn">Cancel</button>
+      </div>
+    `;
+    document.getElementById("cancelRevealBtn").addEventListener("click", renderSealedRevealControl);
+    document.getElementById("confirmRevealBtn").addEventListener("click", () => {
+      const edges = [];
+      for (const it of batch.items) {
+        const card = decodeCardToken(it.token);
+        if (card) edges.push([card.giver, card.receiver]);
+      }
+      const cycles = decomposeCycles(edges);
+      const svgHtml = buildGrandRevealSvg(cycles);
+      const chainLines = cycles
+        .map(cyc => cyc.map(esc).join(" &rarr; ") + " &rarr; " + esc(cyc[0]))
+        .join("<br>");
+      const pairsHtml = edges
+        .map(([g, r]) => `<div class="reveal-pair"><strong>${esc(g)}</strong><span style="color:var(--muted);">&rarr;</span><span>${esc(r)}</span></div>`)
+        .join("");
+
+      revealBody.innerHTML = `
+        ${svgHtml}
+        <div class="reveal-chain-text"><strong>Gift Chain:</strong><br>${chainLines}</div>
+        <div class="reveal-grid">${pairsHtml}</div>
+        <button type="button" id="hideGrandRevealBtn">Hide Pairings Again</button>
+      `;
+      document.getElementById("hideGrandRevealBtn").addEventListener("click", renderSealedRevealControl);
+    });
+  };
+  renderSealedRevealControl();
+}
+
+function decomposeCycles(edges) {
+  const nextMap = new Map();
+  for (const [g, r] of edges) nextMap.set(g, r);
+  const visited = new Set();
+  const cycles = [];
+  for (const [start] of edges) {
+    if (visited.has(start)) continue;
+    const cyc = [];
+    let cur = start;
+    while (cur !== undefined && !visited.has(cur)) {
+      visited.add(cur);
+      cyc.push(cur);
+      cur = nextMap.get(cur);
+    }
+    if (cyc.length) cycles.push(cyc);
+  }
+  return cycles;
+}
+
+function buildGrandRevealSvg(cycles) {
+  // Ring diagram shines for a single full-group loop up to 18 people
+  if (cycles.length !== 1 || cycles[0].length < 3 || cycles[0].length > 18) return "";
+  const cyc = cycles[0];
+  const n = cyc.length;
+  const cx = 260, cy = 260, r = 182;
+  const pts = cyc.map((_, k) => {
+    const ang = -Math.PI / 2 + (2 * Math.PI * k) / n;
+    return { x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang) };
+  });
+
+  let arrows = "";
+  for (let k = 0; k < n; k++) {
+    const a = pts[k];
+    const b = pts[(k + 1) % n];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const pad = Math.min(34, dist * 0.28);
+    const x1 = a.x + (dx / dist) * pad;
+    const y1 = a.y + (dy / dist) * pad;
+    const x2 = b.x - (dx / dist) * pad;
+    const y2 = b.y - (dy / dist) * pad;
+    arrows += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#e5c45c" stroke-width="2" marker-end="url(#ssArrow)" opacity="0.9"/>`;
+  }
+
+  let nodes = "";
+  for (let k = 0; k < n; k++) {
+    const label = cyc[k].length > 12 ? cyc[k].slice(0, 11) + "…" : cyc[k];
+    const w = Math.max(66, Math.min(116, label.length * 8 + 20));
+    const h = 28;
+    const x = pts[k].x - w / 2;
+    const y = pts[k].y - h / 2;
+    nodes += `
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w}" height="${h}" rx="14" fill="#fffdf8" stroke="#d4af37" stroke-width="1.6"/>
+      <text x="${pts[k].x.toFixed(1)}" y="${(pts[k].y + 4.5).toFixed(1)}" text-anchor="middle" font-family="-apple-system,Segoe UI,sans-serif" font-size="12.5" font-weight="700" fill="#143829">${esc(label)}</text>
+    `;
+  }
+
+  return `
+    <div class="reveal-svg-wrap">
+      <svg viewBox="0 0 520 520" role="img" aria-label="Secret Santa gift chain diagram">
+        <defs>
+          <marker id="ssArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#e5c45c"/>
+          </marker>
+        </defs>
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(229,196,92,0.14)" stroke-width="1" stroke-dasharray="4 4"/>
+        ${arrows}
+        ${nodes}
+        <text x="${cx}" y="${cy - 6}" text-anchor="middle" font-family="Georgia,serif" font-size="18" font-weight="700" fill="#f5dfa0">Grand Reveal</text>
+        <text x="${cx}" y="${cy + 16}" text-anchor="middle" font-family="-apple-system,Segoe UI,sans-serif" font-size="12" fill="rgba(255,253,248,0.75)">${n}-Person Full Circle</text>
+      </svg>
+    </div>
+  `;
 }
 
 /* ---------- VIEW C: PARTICIPANT GATE & REVEAL (#s1.) ---------- */
@@ -1791,12 +2121,18 @@ function renderParticipantView(card, revealed) {
     return;
   }
 
+  const dateText = formatDisplayDate(card.eventDate);
+  const metaParts = [dateText, card.details].filter(Boolean);
+  const metaHtml = metaParts.length
+    ? `<div class="xmas-meta">${esc(metaParts.join(" • "))}</div>`
+    : `<div style="height:8px;"></div>`;
+
   if (!revealed) {
     appEl.innerHTML = `
       <section class="xmas-card">
         <div class="xmas-crest">${SVG_WAX_SEAL}</div>
         <div class="xmas-kicker">${esc(card.title)}</div>
-        ${card.details ? `<div class="xmas-meta">${esc(card.details)}</div>` : `<div style="height:8px;"></div>`}
+        ${metaHtml}
         <h2 class="xmas-title">For ${esc(card.giver)}</h2>
         <p class="xmas-sub">
           Your private Secret Santa envelope is sealed and ready.<br>
@@ -1816,17 +2152,26 @@ function renderParticipantView(card, revealed) {
     <section class="xmas-card xmas-unwrap">
       <div class="xmas-crest">${SVG_HOLLY}</div>
       <div class="xmas-kicker">${esc(card.title)}</div>
-      ${card.details ? `<div class="xmas-meta">${esc(card.details)}</div>` : `<div style="height:8px;"></div>`}
+      ${metaHtml}
       <div style="font-size:14.5px;color:#5c564b;">${esc(card.giver)}, you are Secret Santa for:</div>
       <div class="xmas-name-tag">${esc(card.receiver)}</div>
       ${card.note
-        ? `<div class="xmas-note"><div class="note-label">${esc(card.receiver)}'s Wishlist / Gift Hint</div>${esc(card.note)}</div>`
+        ? `<div class="xmas-note"><div class="note-label">${esc(card.receiver)}'s Wishlist / Gift Hint</div>${formatNoteHtml(card.note)}</div>`
         : `<p style="font-size:13.5px;color:#6e685c;margin:0 0 22px;">No specific wishlist note was included for ${esc(card.receiver)}.</p>`
       }
-      <button type="button" class="xmas-btn-ghost" id="hideBtn">Re-seal Envelope</button>
+      <div class="xmas-actions">
+        ${card.eventDate ? `<button type="button" class="xmas-btn-cal" id="calBtn">Add Reminder to Calendar</button>` : ""}
+        <button type="button" class="xmas-btn-ghost" id="hideBtn">Re-seal Envelope</button>
+      </div>
     </section>
     <div class="footer-note">Keep your message link handy if you want to peek at your assignment again later.</div>
   `;
+  const calBtn = document.getElementById("calBtn");
+  if (calBtn) {
+    calBtn.addEventListener("click", () => {
+      downloadCalendarIcs(card, window.location.href);
+    });
+  }
   document.getElementById("hideBtn").addEventListener("click", () => {
     renderParticipantView(card, false);
   });

@@ -305,7 +305,53 @@ const tStart = performance.now();
   assert.equal(sandbox.supportsMobileWebShare("https://santa.example/#s1.abc"), false);
   sandbox.navigator.userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)";
   assert.equal(sandbox.supportsMobileWebShare("https://santa.example/#s1.abc"), true);
-  console.log("PASS [7/7]: Web Share guard blocks file:// and Desktop Windows UWP bridge");
+  console.log("PASS [7/8]: Web Share guard blocks file:// and Desktop Windows UWP bridge");
 }
 
-console.log(`\nALL 7 STRESS SUITES PASSED in ${(performance.now() - tStart).toFixed(0)} ms`);
+/* 8. Date Embed (v2 + v1 compat), Spoiler-Free .ics Export, Wishlist Links & Grand Reveal SVG */
+{
+  // Date encoding round-trips & invalid date rejection
+  for (const d of ["2020-01-01", "2026-12-25", "2028-02-29", "2099-12-31"]) {
+    assert.equal(sandbox.decodeDateU16(sandbox.encodeDateU16(d)), d, `Date round-trip failed for ${d}`);
+  }
+  assert.equal(sandbox.encodeDateU16(""), 0);
+  assert.equal(sandbox.encodeDateU16("2026-02-30"), 0);
+
+  // Batch with eventDate round-trip + spoiler-free .ics check
+  const names = ["Alice", "Bob", "Carol", "Dave"];
+  const notes = ["", "Wishlist: https://example.com/list <script>alert(1)</script>", "", ""];
+  const solved = sandbox.solveDraw(names, [1, 1, 2, 2], []);
+  const batch = sandbox.buildSealedBatch("Family Santa", "£50 limit", names, notes, solved.perm, "2026-12-25");
+
+  const edges = [];
+  for (const it of batch.items) {
+    const card = sandbox.decodeCardToken(it.token);
+    assert.equal(card.eventDate, "2026-12-25");
+    edges.push([card.giver, card.receiver]);
+
+    const ics = sandbox.buildIcsContent(card, `https://santa.example/#s1.${it.token}`);
+    assert(ics.includes("BEGIN:VCALENDAR"));
+    assert(ics.includes("DTSTART;VALUE=DATE:20261225"));
+    assert(ics.includes("DTEND;VALUE=DATE:20261226"));
+    assert(ics.includes("TRIGGER:-P7D"));
+    assert(ics.includes(`#s1.${it.token}`));
+    assert(!ics.includes(card.receiver), "ICS file must never leak receiver name!");
+  }
+
+  // Wishlist auto-link + XSS escaping
+  const htmlNote = sandbox.formatNoteHtml("Check https://example.com/wish & <b>bold</b>");
+  assert(htmlNote.includes('<a href="https://example.com/wish" target="_blank" rel="noopener noreferrer">https://example.com/wish</a>'));
+  assert(!htmlNote.includes("<b>"));
+
+  // Grand Reveal cycle decomposition + SVG ring
+  const cycles = sandbox.decomposeCycles(edges);
+  assert.equal(cycles.length, 1);
+  assert.equal(cycles[0].length, 4);
+  const svg = sandbox.buildGrandRevealSvg(cycles);
+  assert(svg.includes("<svg") && svg.includes("Grand Reveal"));
+  for (const name of names) assert(svg.includes(name), `Grand Reveal SVG missing ${name}`);
+
+  console.log("PASS [8/8]: Date embed (2-byte), spoiler-free .ics export, wishlist links & Grand Reveal SVG");
+}
+
+console.log(`\nALL 8 STRESS SUITES PASSED in ${(performance.now() - tStart).toFixed(0)} ms`);
