@@ -11,7 +11,7 @@ At the hardware/network level, Secret Santa is:
 2. **Transform:** Compute a random valid permutation `P` where `P[i] != i` and `(i, P[i])` is not excluded.
 3. **Output:** Produce `N` opaque, equal-length URLs (`index.html#<payload>`) that the organizer sends out 1-to-1, plus an explicit **"Tap to Reveal"** gate on open.
 
-**Target footprint:** A single static `index.html` file (~10–15 KB unminified, zero dependencies, zero build step, zero server, zero cookies, zero network requests after page load).
+**Actual footprint:** A single static `index.html` file (~80 KB unminified / ~20 KB gzipped, zero dependencies, zero build step, zero server, zero cookies, zero network requests after page load), including the inline Christmas stationery CSS, scratch-off `<canvas>` reveal, and SVG Grand Reveal diagram.
 
 ---
 
@@ -50,12 +50,15 @@ No classes, no ORM, no nested state trees. Just flat data:
 
 ```js
 // Organizer working state (only exists before/during draw)
-const draft = {
+const draftState = {
   currencyIdx: 0,                    // 1-byte currency symbol enum (0 = £, 1 = $, 2 = €, ...)
   budget:  50,                       // 1-byte uint (0..255; 0 = no budget)
-  names:   ["Alice", "Bob", "Carol", "Dave"],
-  notes:   ["Likes tea", "", "Size M socks", "Sci-fi books"],
-  group:   [1, 1, 2, 0],             // 0 = none, >0 = Household ID (auto mutual exclusion)
+  rows: [
+    { name: "Alice", group: 1, note: "Likes tea" },
+    { name: "Bob",   group: 1, note: "" },
+    { name: "Carol", group: 2, note: "Size M socks" },
+    { name: "Dave",  group: 0, note: "Sci-fi books" }
+  ],                                 // group: 0 = none, >0 = Household ID (auto mutual exclusion)
   pairs:   [[0, 2]]                  // Symmetric extra exclusions: Alice (0) <-> Carol (2)
 };
 ```
@@ -82,12 +85,12 @@ Naive Secret Santa scripts make two classic mistakes:
    * Check household Pigeonhole bound: if any household has size `H` and total participants is `N`, and `H > N - H`, then at least `2H - N` members of that household *must* draw each other—fail immediately with a clear message: *"Household 'Smiths' has 4 of 6 participants; add more people outside that household."*
 
 2. **Tier 1 — Single Hamiltonian Cycle (Preferred):**
-   * **Unconstrained / Lightly Constrained Fast Path:** Run up to `2,000` uniform random cyclic permutations (`Fisher-Yates` with `crypto.getRandomValues` where index `0` is fixed and `order[k]` gives to `order[(k + 1) % N]`). If one satisfies `excludedMask`, return immediately. *(Mathematically 100% uniform over all valid single loops; takes ~0.3 ms.)*
-   * **Tightly Constrained Fallback:** Randomized DFS Hamiltonian cycle search ordering next-hop candidates by fewest remaining options + random tie-breaking.
+   * **Unconstrained / Lightly Constrained Fast Path (Tier 1A):** Run up to `2,500` uniform random cyclic permutations (`Fisher-Yates` with buffered `crypto.getRandomValues` where index `0` is fixed and `order[k]` gives to `order[(k + 1) % N]`). If one satisfies `excludedMask`, return immediately. *(Mathematically 100% uniform over all valid single loops.)*
+   * **Tightly Constrained Fallback (Tier 1B):** Randomized DFS Hamiltonian cycle search ordering next-hop candidates by fewest remaining options (Warnsdorff heuristic) with random tie-breaking. *(Heuristic fallback—not strictly uniform, only runs when rejection sampling misses.)*
 
 3. **Tier 2 — General Derangement Fallback (Sub-loops allowed only if forced):**
    * Only runs if **zero** single-loop cycles exist mathematically under the user's custom exclusions.
-   * Solves bipartite matching / randomized backtracking with most-constrained-giver-first (`MRV` heuristic) so even pathological valid graphs solve instantaneously.
+   * Solves bipartite matching / randomized backtracking with most-constrained-giver-first (`MRV` heuristic) so even pathological valid graphs solve instantaneously. *(Heuristic fallback—not strictly uniform.)*
 
 ---
 

@@ -140,7 +140,7 @@ const tStart = performance.now();
   }
   // df = 23 -> p=0.0001 critical value is 56.9; unbiased CSPRNG averages ~23
   assert(chiSq < 57, `Chi-square too high (non-uniform distribution): chi2=${chiSq.toFixed(2)}`);
-  console.log(`PASS [1/7]: N=5 uniformity over ${trials.toLocaleString()} draws (24/24 cycles hit, chi2=${chiSq.toFixed(2)})`);
+  console.log(`PASS [1/8]: N=5 uniformity over ${trials.toLocaleString()} draws (24/24 cycles hit, chi2=${chiSq.toFixed(2)})`);
 }
 
 /* 2. Pairwise Matrix Uniformity Stress: 8 players (4 couples), 12,000 draws */
@@ -175,7 +175,7 @@ const tStart = performance.now();
       }
     }
   }
-  console.log(`PASS [2/7]: 4-couple pairwise uniformity over ${trials.toLocaleString()} draws (valid cell range ${minValid}..${maxValid}, expected ${expectedValid})`);
+  console.log(`PASS [2/8]: 4-couple pairwise uniformity over ${trials.toLocaleString()} draws (valid cell range ${minValid}..${maxValid}, expected ${expectedValid})`);
 }
 
 /* 3. High-Volume Fuzz Stress: 15,000 draws across N = 3..64 (including 64-bit BigInt boundary) */
@@ -227,7 +227,7 @@ const tStart = performance.now();
     }
   }
 
-  console.log(`PASS [3/7]: High-volume fuzz stress across N=3..64 (${totalDraws.toLocaleString()} valid draws, zero duplicates/violations)`);
+  console.log(`PASS [3/8]: High-volume fuzz stress across N=3..64 (${totalDraws.toLocaleString()} valid draws, zero duplicates/violations)`);
 }
 
 /* 4. Tight Constraints, Forced Sub-Loop Fallback & Pigeonhole Diagnostics */
@@ -244,7 +244,7 @@ const tStart = performance.now();
   const imp = sandbox.solveDraw(["A", "B", "C", "D", "E", "F"], [1, 1, 1, 1, 0, 0], []);
   assert.equal(imp.ok, false);
   assert.match(imp.error, /House A has 4 of 6 people/);
-  console.log("PASS [4/7]: Forced sub-loop fallback (200x) + Pigeonhole impossibility diagnostic");
+  console.log("PASS [4/8]: Forced sub-loop fallback (200x) + Pigeonhole impossibility diagnostic");
 }
 
 /* 5. End-to-End Sealed Batch + #org Backup + Equal-Length Stress (100 full batches) */
@@ -283,7 +283,7 @@ const tStart = performance.now();
     }
     assert.equal(decodedReceivers.size, n);
   }
-  console.log("PASS [5/7]: 100 full end-to-end sealed batches (equal-length URLs, zero duplicates after decode)");
+  console.log("PASS [5/8]: 100 full end-to-end sealed batches (equal-length URLs, zero duplicates after decode)");
 }
 
 /* 6. ChaCha20 Stream Cipher + Integrity Tag + Tamper & Hash Cleanup */
@@ -300,7 +300,7 @@ const tStart = performance.now();
   }
 
   assert.equal(sandbox.cleanHashToken("abc-123_XYZ... )%20"), "abc-123_XYZ");
-  console.log("PASS [6/7]: ChaCha20 tamper rejection, cross-domain isolation, and hash cleanup");
+  console.log("PASS [6/8]: ChaCha20 tamper rejection, cross-domain isolation, and hash cleanup");
 }
 
 /* 7. Web Share Guard against Windows Desktop / file:// Chromium crash */
@@ -372,9 +372,21 @@ const tStart = performance.now();
     edges.push([card.giver, card.receiver]);
   }
 
-  // Empty names must be rejected by parseCardRaw
+  // Empty names must be rejected by parseCardRaw and decodeOrgToken
   assert.equal(sandbox.parseCardRaw(sandbox.serializeCardRaw({ currencyIdx: 0, budget: 50, giver: "", receiver: "Bob", note: "" })), null);
   assert.equal(sandbox.parseCardRaw(sandbox.serializeCardRaw({ currencyIdx: 0, budget: 50, giver: "Alice", receiver: "", note: "" })), null);
+  const badOrgTok = sandbox.packOrgBackup(
+    0,
+    50,
+    [{ giver: "" }, { giver: "Bob" }, { giver: "Carol" }],
+    [new Uint8Array(20), new Uint8Array(20), new Uint8Array(20)]
+  );
+  assert.equal(sandbox.decodeOrgToken(badOrgTok), null);
+
+  // Names that collide after 16-byte UTF-8 clamping must be rejected by solveDraw
+  const clampedDup = sandbox.solveDraw(["ABCDEFGHIJKLMNOP1", "ABCDEFGHIJKLMNOP2", "Carol"], [0, 0, 0], []);
+  assert.equal(clampedDup.ok, false);
+  assert.match(clampedDup.error, /Duplicate name/);
 
   // Household labels beyond 26 stay readable (no ASCII '[' overflow)
   assert.equal(sandbox.groupLabel(1), "House A");

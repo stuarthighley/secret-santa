@@ -881,15 +881,24 @@ function randBytes(n) {
   return b;
 }
 
-// Unbiased random integer in [0, max)
+// Buffered CSPRNG pool for unbiased random integers in [0, max)
+const RAND_POOL = new Uint32Array(1024);
+let randPoolPos = RAND_POOL.length;
+
+function nextRandU32() {
+  if (randPoolPos >= RAND_POOL.length) {
+    crypto.getRandomValues(RAND_POOL);
+    randPoolPos = 0;
+  }
+  return RAND_POOL[randPoolPos++];
+}
+
 function randInt(max) {
   if (max <= 1) return 0;
   const limit = 0x100000000 - (0x100000000 % max);
-  const buf = new Uint32Array(1);
   let x;
   do {
-    crypto.getRandomValues(buf);
-    x = buf[0];
+    x = nextRandU32();
   } while (x >= limit);
   return x % max;
 }
@@ -1197,7 +1206,7 @@ function decodeOrgToken(tokenStr) {
     const items = [];
     for (let i = 0; i < count; i++) {
       const giver = readStr();
-      if (giver === null || p + tokenLen > buf.length) return null;
+      if (!giver || p + tokenLen > buf.length) return null;
       const rawTok = buf.subarray(p, p + tokenLen);
       p += tokenLen;
       items.push({ giver, token: toBase64Url(rawTok), sent: false });
@@ -1262,7 +1271,7 @@ function maskToShuffledIndices(mask, n) {
   return arr;
 }
 
-function solveDraw(names, groups, pairs) {
+function checkFeasibilityFast(names, groups, pairs) {
   const n = names.length;
   if (n < 3) {
     return { ok: false, error: "Add at least 3 participants so pairings stay secret." };
@@ -1271,10 +1280,10 @@ function solveDraw(names, groups, pairs) {
     return { ok: false, error: "Maximum 64 participants supported." };
   }
 
-  // Check duplicate blank/identical names
+  // Check duplicate blank/identical names after the same 16-byte UTF-8 clamp used on the wire
   const seen = new Set();
   for (let i = 0; i < n; i++) {
-    const clean = names[i].trim();
+    const clean = UTF8_DEC.decode(clampUtf8(names[i], MAX_NAME_BYTES));
     if (!clean) return { ok: false, error: `Row #${i + 1} needs a participant name.` };
     const key = clean.toLowerCase();
     if (seen.has(key)) return { ok: false, error: `Duplicate name "${clean}" — give each person a distinct name.` };
@@ -1310,6 +1319,16 @@ function solveDraw(names, groups, pairs) {
     }
   }
 
+  return { ok: true, allowed };
+}
+
+function solveDraw(names, groups, pairs) {
+  const n = names.length;
+  const pre = checkFeasibilityFast(names, groups, pairs);
+  if (!pre.ok) return pre;
+  const allowed = pre.allowed;
+  const fullMask = (1n << BigInt(n)) - 1n;
+
   // Tier 1A: Uniform random single-loop sampling (0 -> c1 -> c2 -> ... -> 0)
   const rest = [];
   for (let i = 1; i < n; i++) rest.push(i);
@@ -1336,9 +1355,10 @@ function solveDraw(names, groups, pairs) {
     }
   }
 
-  // Tier 1B: Randomized Hamiltonian cycle DFS for tightly constrained graphs
+  // Tier 1B: Randomized Hamiltonian cycle DFS (Warnsdorff heuristic — non-uniform fallback for tight graphs)
   {
     const path = new Array(n);
+    const deg = new Uint8Array(n);
     path[0] = 0;
     let steps = 0;
     const dfsCycle = (depth, visitedMask) => {
@@ -1347,19 +1367,24 @@ function solveDraw(names, groups, pairs) {
       if (depth === n) {
         return (allowed[prev] & 1n) !== 0n;
       }
-      const candMask = allowed[prev] & ~visitedMask;
+      const unvisitedMask = fullMask & ~visitedMask;
+      const candMask = allowed[prev] & unvisitedMask;
       if (candMask === 0n) return false;
 
       // Quick lookahead: every unvisited node must still have an exit to unvisited or 0
-      const availTargets = (~visitedMask & ((1n << BigInt(n)) - 1n)) | 1n;
+      const availTargets = unvisitedMask | 1n;
       for (let u = 1; u < n; u++) {
         const bit = 1n << BigInt(u);
         if ((visitedMask & bit) === 0n && (allowed[u] & availTargets) === 0n) return false;
       }
 
       const cands = maskToShuffledIndices(candMask, n);
-      // Prefer tighter nodes slightly while keeping randomness
-      cands.sort((a, b) => popcountBig(allowed[a] & ~visitedMask) - popcountBig(allowed[b] & ~visitedMask));
+      // Precompute remaining degree once per candidate before sorting
+      for (let i = 0; i < cands.length; i++) {
+        const c = cands[i];
+        deg[c] = popcountBig(allowed[c] & unvisitedMask);
+      }
+      cands.sort((a, b) => deg[a] - deg[b]);
       for (const next of cands) {
         path[depth] = next;
         if (dfsCycle(depth + 1, visitedMask | (1n << BigInt(next)))) return true;
@@ -1555,7 +1580,7 @@ function formatNoteHtml(note) {
   return out;
 }
 
-function activeDraftSummary() {
+function activeDraftSummary(runSolver = true) {
   // Check feasibility on non-empty rows if >= 3 filled, else check full table when user has started typing
   const filledIndices = [];
   for (let i = 0; i < draftState.rows.length; i++) {
@@ -1574,7 +1599,7 @@ function activeDraftSummary() {
       pairs.push([indexMap.get(a), indexMap.get(b)]);
     }
   }
-  const res = solveDraw(names, groups, pairs);
+  const res = runSolver ? solveDraw(names, groups, pairs) : checkFeasibilityFast(names, groups, pairs);
   return { ready: res.ok, res, names, groups, notes, pairs };
 }
 
@@ -1742,7 +1767,7 @@ function renderSetupView() {
       draftState.rows[idx].name = inp.value;
       saveJson(LS_DRAFT, draftState);
       refreshPairDropdownLabels();
-      updateLiveValidation();
+      updateLiveValidation(false);
     });
     inp.addEventListener("keydown", e => {
       if (e.key === "Enter") {
@@ -1773,7 +1798,21 @@ function renderSetupView() {
     sel.addEventListener("change", () => {
       draftState.rows[idx].group = Number(sel.value);
       saveJson(LS_DRAFT, draftState);
-      renderSetupView();
+      const maxUsed = draftState.rows.reduce((m, r) => Math.max(m, r.group || 0), 0);
+      const neededOpts = Math.min(32, Math.max(4, maxUsed + 2));
+      const allSels = appEl.querySelectorAll(".group-select");
+      const currentOpts = allSels.length ? allSels[0].options.length - 1 : 0;
+      if (neededOpts > currentOpts) {
+        allSels.forEach(s => {
+          for (let g = currentOpts + 1; g <= neededOpts; g++) {
+            const opt = document.createElement("option");
+            opt.value = String(g);
+            opt.textContent = groupLabel(g);
+            s.appendChild(opt);
+          }
+        });
+      }
+      updateLiveValidation(true);
     });
   });
 
@@ -1902,11 +1941,9 @@ function refreshPairDropdownLabels() {
   }
 }
 
-function updateLiveValidation() {
-  const banner = document.getElementById("statusBanner");
-  const btn = document.getElementById("generateBtn");
-  if (!banner || !btn) return;
-  const check = activeDraftSummary();
+let validationTimer = null;
+
+function renderValidationBanner(check, banner, btn) {
   if (!check.res) {
     banner.innerHTML = "";
     btn.disabled = true;
@@ -1916,8 +1953,36 @@ function updateLiveValidation() {
     banner.innerHTML = `<div class="banner warn">${esc(check.res.error)}</div>`;
     btn.disabled = true;
   } else {
-    banner.innerHTML = `<div class="banner ok">Ready: ${check.names.length} participants verified (${check.res.singleLoop ? "single full-group loop possible" : "valid pairing verified"}).</div>`;
+    const detail = check.res.singleLoop === true
+      ? "single full-group loop possible"
+      : check.res.singleLoop === false
+        ? "valid pairing verified"
+        : "ready to draw";
+    banner.innerHTML = `<div class="banner ok">Ready: ${check.names.length} participants verified (${detail}).</div>`;
     btn.disabled = false;
+  }
+}
+
+function updateLiveValidation(immediate = true) {
+  const banner = document.getElementById("statusBanner");
+  const btn = document.getElementById("generateBtn");
+  if (!banner || !btn) return;
+  clearTimeout(validationTimer);
+
+  if (immediate) {
+    renderValidationBanner(activeDraftSummary(true), banner, btn);
+    return;
+  }
+
+  // O(N) check synchronously on every keystroke; defer full backtracking solver until typing pauses
+  const fast = activeDraftSummary(false);
+  renderValidationBanner(fast, banner, btn);
+  if (fast.res && fast.res.ok) {
+    validationTimer = setTimeout(() => {
+      const b = document.getElementById("statusBanner");
+      const g = document.getElementById("generateBtn");
+      if (b && g) renderValidationBanner(activeDraftSummary(true), b, g);
+    }, 180);
   }
 }
 
@@ -2095,7 +2160,7 @@ function renderDispatchView(batch, fromOrgHash) {
       <h2>Send Private Links</h2>
       <p class="sub">
         ${budgetText ? `${esc(budgetText)} budget &bull; ` : ""}
-        <strong>${sentCount} of ${batch.items.length}</strong> sent
+        <strong id="sentCountText">${sentCount} of ${batch.items.length}</strong> sent
       </p>
       ${auditHtml}
       <div class="dispatch-list">${listHtml}</div>
@@ -2119,13 +2184,27 @@ function renderDispatchView(batch, fromOrgHash) {
     </section>
   `;
 
+  const sentBadges = appEl.querySelectorAll(".toggle-sent");
+  const sentCountEl = document.getElementById("sentCountText");
+
   const markSent = (idx, forceVal) => {
-    batch.items[idx].sent = forceVal !== undefined ? forceVal : !batch.items[idx].sent;
+    const nextSent = forceVal !== undefined ? forceVal : !batch.items[idx].sent;
+    if (batch.items[idx].sent === nextSent) return;
+    batch.items[idx].sent = nextSent;
     if (dispatchState === batch) saveJson(LS_DISPATCH, dispatchState);
-    renderDispatchView(batch, fromOrgHash);
+
+    const badge = sentBadges[idx];
+    if (badge) {
+      badge.className = `${nextSent ? "sent-badge" : "unsent-badge"} toggle-sent`;
+      badge.textContent = nextSent ? "Sent ✓" : "Unsent";
+    }
+    if (sentCountEl) {
+      const count = batch.items.reduce((n, it) => n + (it.sent ? 1 : 0), 0);
+      sentCountEl.textContent = `${count} of ${batch.items.length}`;
+    }
   };
 
-  appEl.querySelectorAll(".toggle-sent").forEach(el => {
+  sentBadges.forEach(el => {
     el.addEventListener("click", () => markSent(Number(el.dataset.idx)));
   });
 
@@ -2324,7 +2403,7 @@ function initScratchFoil(canvas, onCleared) {
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
 
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const ctx = canvas.getContext("2d");
   ctx.scale(dpr, dpr);
 
   // Paint brushed metallic gold foil
@@ -2356,16 +2435,40 @@ function initScratchFoil(canvas, onCleared) {
   ctx.textBaseline = "middle";
   ctx.fillText("✦  SCRATCH GOLD FOIL TO REVEAL  ✦", cssW / 2, cssH / 2);
 
+  // Coarse 16x8 coverage grid avoids GPU->CPU getImageData() readbacks
+  const GRID_COLS = 16;
+  const GRID_ROWS = 8;
+  const GRID_TOTAL = GRID_COLS * GRID_ROWS;
+  const CLEAR_CELLS = Math.ceil(GRID_TOTAL * 0.42);
+  const grid = new Uint8Array(GRID_TOTAL);
+  let scratchedCells = 0;
+
   let drawing = false;
   let cleared = false;
   let lastPt = null;
-  let moves = 0;
 
   const getPt = (e) => {
     const r = canvas.getBoundingClientRect();
     const scaleX = r.width ? cssW / r.width : 1;
     const scaleY = r.height ? cssH / r.height : 1;
     return { x: (e.clientX - r.left) * scaleX, y: (e.clientY - r.top) * scaleY };
+  };
+
+  const markBrushAt = (cx, cy) => {
+    const rad = 17;
+    const minC = Math.max(0, Math.floor(((cx - rad) / cssW) * GRID_COLS));
+    const maxC = Math.min(GRID_COLS - 1, Math.floor(((cx + rad) / cssW) * GRID_COLS));
+    const minR = Math.max(0, Math.floor(((cy - rad) / cssH) * GRID_ROWS));
+    const maxR = Math.min(GRID_ROWS - 1, Math.floor(((cy + rad) / cssH) * GRID_ROWS));
+    for (let r = minR; r <= maxR; r++) {
+      const rowOff = r * GRID_COLS;
+      for (let c = minC; c <= maxC; c++) {
+        if (!grid[rowOff + c]) {
+          grid[rowOff + c] = 1;
+          scratchedCells++;
+        }
+      }
+    }
   };
 
   const scratchTo = (pt) => {
@@ -2379,24 +2482,21 @@ function initScratchFoil(canvas, onCleared) {
       ctx.moveTo(lastPt.x, lastPt.y);
       ctx.lineTo(pt.x, pt.y);
       ctx.stroke();
+      const dx = pt.x - lastPt.x;
+      const dy = pt.y - lastPt.y;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 10));
+      for (let s = 1; s <= steps; s++) {
+        markBrushAt(lastPt.x + (dx * s) / steps, lastPt.y + (dy * s) / steps);
+      }
     } else {
       ctx.arc(pt.x, pt.y, 17, 0, Math.PI * 2);
       ctx.fill();
+      markBrushAt(pt.x, pt.y);
     }
     ctx.restore();
     lastPt = pt;
-  };
 
-  const checkProgress = () => {
-    if (cleared) return;
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    const step = 16; // sample every 16th pixel for instant checks
-    let total = 0, transparent = 0;
-    for (let i = 3; i < data.length; i += 4 * step) {
-      total++;
-      if (data[i] < 96) transparent++;
-    }
-    if (total > 0 && transparent / total >= 0.42) {
+    if (!cleared && scratchedCells >= CLEAR_CELLS) {
       cleared = true;
       onCleared();
     }
@@ -2408,20 +2508,17 @@ function initScratchFoil(canvas, onCleared) {
     lastPt = null;
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     scratchTo(getPt(e));
-    checkProgress();
   });
 
   canvas.addEventListener("pointermove", (e) => {
     if (!drawing || cleared) return;
     scratchTo(getPt(e));
-    if (++moves % 6 === 0) checkProgress();
   });
 
   const endStroke = () => {
     if (!drawing) return;
     drawing = false;
     lastPt = null;
-    checkProgress();
   };
   canvas.addEventListener("pointerup", endStroke);
   canvas.addEventListener("pointercancel", endStroke);
