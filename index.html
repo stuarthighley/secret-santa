@@ -101,12 +101,6 @@
     gap: 12px;
   }
 
-  .grid-3 {
-    display: grid;
-    grid-template-columns: 1.3fr 0.9fr 1fr;
-    gap: 12px;
-  }
-
   label.field {
     display: block;
     font-size: 12px;
@@ -115,7 +109,7 @@
     margin-bottom: 4px;
   }
 
-  input[type="text"], input[type="date"], select {
+  input[type="text"], input[type="number"], select {
     width: 100%;
     padding: 9px 11px;
     font: inherit;
@@ -128,7 +122,7 @@
     transition: border-color 0.12s;
   }
 
-  input[type="text"]:focus, input[type="date"]:focus, select:focus {
+  input[type="text"]:focus, input[type="number"]:focus, select:focus {
     border-color: var(--ink);
   }
 
@@ -426,8 +420,8 @@
   .toast.show { opacity: 1; }
 
   @media (max-width: 620px) {
-    input[type="text"], input[type="date"], select { font-size: 16px; }
-    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    input[type="text"], input[type="number"], select { font-size: 16px; }
+    .grid-2 { grid-template-columns: 1fr; }
     .roster-head { display: none; }
     .roster-row {
       grid-template-columns: 22px 1fr 118px 34px;
@@ -996,28 +990,59 @@ function openBytes(envelope, domain) {
 
 const DOMAIN_CARD = 0x53313031; // "S101"
 const DOMAIN_ORG  = 0x4f524731; // "ORG1"
-const DATE_EPOCH_MS = Date.UTC(2020, 0, 1);
+const MAX_NAME_BYTES = 16;
+const MAX_NOTE_BYTES = 32;
 
-function encodeDateU16(isoDate) {
-  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return 0;
-  const [y, m, d] = isoDate.split("-").map(Number);
-  const ms = Date.UTC(y, m - 1, d);
-  const dt = new Date(ms);
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return 0;
-  const days = Math.round((ms - DATE_EPOCH_MS) / 86400000) + 1;
-  return days >= 1 && days <= 65535 ? days : 0;
+// APPEND-ONLY: array index is serialized as uint8 on the wire (#s1. / #org.).
+// Never reorder or insert in the middle; only append new entries at the end.
+const CURRENCIES = [
+  { symbol: "£",   label: "£ (GBP)" },
+  { symbol: "$",   label: "$ (USD / CAD / AUD)" },
+  { symbol: "€",   label: "€ (EUR)" },
+  { symbol: "¥",   label: "¥ (JPY / CNY)" },
+  { symbol: "₹",   label: "₹ (INR)" },
+  { symbol: "₩",   label: "₩ (KRW)" },
+  { symbol: "CHF", label: "CHF (Swiss Franc)", space: true },
+  { symbol: "kr",  label: "kr (SEK / NOK / DKK)", suffix: true },
+  { symbol: "zł",  label: "zł (PLN)", suffix: true },
+  { symbol: "R$",  label: "R$ (BRL)" },
+  { symbol: "A$",  label: "A$ (AUD)" },
+  { symbol: "C$",  label: "C$ (CAD)" },
+  { symbol: "NZ$", label: "NZ$ (NZD)" },
+  { symbol: "R",   label: "R (ZAR)" },
+  { symbol: "₪",   label: "₪ (ILS)" },
+  { symbol: "₱",   label: "₱ (PHP)" },
+  { symbol: "฿",   label: "฿ (THB)" },
+  { symbol: "₺",   label: "₺ (TRY)" }
+];
+
+function clampCurrencyIdx(idx) {
+  const n = Number(idx);
+  return Number.isInteger(n) && n >= 0 && n < CURRENCIES.length ? n : 0;
 }
 
-function decodeDateU16(days) {
-  if (!days || days < 1) return "";
-  return new Date(DATE_EPOCH_MS + (days - 1) * 86400000).toISOString().slice(0, 10);
+function clampBudget(val) {
+  if (val === "" || val === null || val === undefined) return 0;
+  const n = Math.floor(Number(val));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(255, n);
 }
 
-function formatDisplayDate(isoDate) {
-  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return "";
-  const [y, m, d] = isoDate.split("-").map(Number);
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  return `${d} ${months[m - 1] || ""} ${y}`;
+function formatBudget(currencyIdx, budget) {
+  const amt = clampBudget(budget);
+  if (!amt) return "";
+  const c = CURRENCIES[clampCurrencyIdx(currencyIdx)] || CURRENCIES[0];
+  if (c.suffix) return `${amt} ${c.symbol}`;
+  if (c.space) return `${c.symbol} ${amt}`;
+  return `${c.symbol}${amt}`;
+}
+
+function clampUtf8Str(str, maxBytes) {
+  const b = UTF8_ENC.encode(str || "");
+  if (b.length <= maxBytes) return str || "";
+  let len = maxBytes;
+  while (len > 0 && (b[len] & 0xc0) === 0x80) len--;
+  return UTF8_DEC.decode(b.subarray(0, len));
 }
 
 function clampUtf8(str, maxBytes) {
@@ -1030,78 +1055,61 @@ function clampUtf8(str, maxBytes) {
 }
 
 function serializeCardRaw(card) {
-  const titleB = clampUtf8(card.title, 200);
-  const detailsB = clampUtf8(card.details, 200);
-  const giverB = clampUtf8(card.giver, 120);
-  const receiverB = clampUtf8(card.receiver, 120);
-  const noteB = clampUtf8(card.note, 2000);
-  const dateDays = encodeDateU16(card.eventDate || "");
+  const currencyIdx = clampCurrencyIdx(card.currencyIdx);
+  const budget = clampBudget(card.budget);
+  const giverB = clampUtf8(card.giver, MAX_NAME_BYTES);
+  const receiverB = clampUtf8(card.receiver, MAX_NAME_BYTES);
+  const noteB = clampUtf8(card.note, MAX_NOTE_BYTES);
 
-  const total = 1 + 2 + 1 + titleB.length + 1 + detailsB.length + 1 + giverB.length + 1 + receiverB.length + 2 + noteB.length;
+  const total = 1 + 1 + 1 + 1 + giverB.length + 1 + receiverB.length + 1 + noteB.length;
   const buf = new Uint8Array(total);
   let p = 0;
-  buf[p++] = 2; // version 2 (embeds 2-byte dateDays)
-  buf[p++] = dateDays & 0xff;
-  buf[p++] = (dateDays >>> 8) & 0xff;
-  buf[p++] = titleB.length;    buf.set(titleB, p);    p += titleB.length;
-  buf[p++] = detailsB.length;  buf.set(detailsB, p);  p += detailsB.length;
+  buf[p++] = 3; // version 3: minimal (currencyIdx u8 + budget u8 + giver<=16B + receiver<=16B + note<=32B)
+  buf[p++] = currencyIdx;
+  buf[p++] = budget;
   buf[p++] = giverB.length;    buf.set(giverB, p);    p += giverB.length;
   buf[p++] = receiverB.length; buf.set(receiverB, p); p += receiverB.length;
-  buf[p++] = noteB.length & 0xff;
-  buf[p++] = (noteB.length >>> 8) & 0xff;
-  buf.set(noteB, p);
+  buf[p++] = noteB.length;     buf.set(noteB, p);
   return buf;
 }
 
 function parseCardRaw(buf) {
-  if (!buf || buf.length < 7) return null;
-  const ver = buf[0];
-  if (ver !== 1 && ver !== 2) return null;
+  if (!buf || buf.length < 6 || buf[0] !== 3) return null;
   let p = 1;
-  let eventDate = "";
-  if (ver === 2) {
-    if (p + 2 > buf.length) return null;
-    const dateDays = buf[p] | (buf[p + 1] << 8);
-    p += 2;
-    eventDate = decodeDateU16(dateDays);
-  }
-  const readU8Str = () => {
+  const currencyIdx = buf[p++];
+  const budget = buf[p++];
+  if (currencyIdx >= CURRENCIES.length) return null;
+  const readU8Str = (maxLen) => {
     if (p >= buf.length) return null;
     const len = buf[p++];
-    if (p + len > buf.length) return null;
+    if (len > maxLen || p + len > buf.length) return null;
     const s = UTF8_DEC.decode(buf.subarray(p, p + len));
     p += len;
     return s;
   };
-  const title = readU8Str();
-  const details = readU8Str();
-  const giver = readU8Str();
-  const receiver = readU8Str();
-  if (title === null || details === null || giver === null || receiver === null) return null;
-  if (p + 2 > buf.length) return null;
-  const noteLen = buf[p] | (buf[p + 1] << 8);
-  p += 2;
-  if (p + noteLen > buf.length) return null;
-  const note = UTF8_DEC.decode(buf.subarray(p, p + noteLen));
-  p += noteLen;
+  const giver = readU8Str(MAX_NAME_BYTES);
+  const receiver = readU8Str(MAX_NAME_BYTES);
+  const note = readU8Str(MAX_NOTE_BYTES);
+  if (!giver || !receiver || note === null) return null;
   // Remaining bytes must all be 0x00 equal-length padding
   for (; p < buf.length; p++) {
     if (buf[p] !== 0) return null;
   }
-  return { title, details, eventDate, giver, receiver, note };
+  return { currencyIdx, budget, giver, receiver, note };
 }
 
 // Packs all N assignments with identical byte length so URL length leaks nothing
-function buildSealedBatch(title, details, names, notes, perm, eventDate) {
+function buildSealedBatch(currencyIdx, budget, names, notes, perm) {
+  const cIdx = clampCurrencyIdx(currencyIdx);
+  const bAmt = clampBudget(budget);
   const n = names.length;
   const rawCards = new Array(n);
   let maxBytes = 0;
   for (let i = 0; i < n; i++) {
     const target = perm[i];
     const raw = serializeCardRaw({
-      title,
-      details,
-      eventDate: eventDate || "",
+      currencyIdx: cIdx,
+      budget: bAmt,
       giver: names[i],
       receiver: names[target],
       note: notes[target] || ""
@@ -1118,14 +1126,14 @@ function buildSealedBatch(title, details, names, notes, perm, eventDate) {
     const sealed = sealBytes(padded, DOMAIN_CARD);
     rawTokens[i] = sealed;
     items[i] = {
-      giver: names[i].trim(),
+      giver: UTF8_DEC.decode(clampUtf8(names[i], MAX_NAME_BYTES)),
       token: toBase64Url(sealed),
       sent: false
     };
   }
 
-  const orgToken = packOrgBackup(title, details, items, rawTokens);
-  return { title: title.trim(), details: details.trim(), eventDate: eventDate || "", items, orgToken };
+  const orgToken = packOrgBackup(cIdx, bAmt, items, rawTokens);
+  return { currencyIdx: cIdx, budget: bAmt, items, orgToken };
 }
 
 function decodeCardToken(tokenStr) {
@@ -1138,22 +1146,20 @@ function decodeCardToken(tokenStr) {
   }
 }
 
-function packOrgBackup(title, details, items, rawTokens) {
-  const titleB = clampUtf8(title, 200);
-  const detailsB = clampUtf8(details, 200);
-  const giverBs = items.map(it => clampUtf8(it.giver, 120));
+function packOrgBackup(currencyIdx, budget, items, rawTokens) {
+  const giverBs = items.map(it => clampUtf8(it.giver, MAX_NAME_BYTES));
   const tokenLen = rawTokens.length > 0 ? rawTokens[0].length : 0;
 
-  let total = 1 + 1 + titleB.length + 1 + detailsB.length + 1 + 2;
+  let total = 1 + 1 + 1 + 1 + 2;
   for (let i = 0; i < items.length; i++) {
     total += 1 + giverBs[i].length + tokenLen;
   }
 
   const buf = new Uint8Array(total);
   let p = 0;
-  buf[p++] = 1; // version
-  buf[p++] = titleB.length;   buf.set(titleB, p);   p += titleB.length;
-  buf[p++] = detailsB.length; buf.set(detailsB, p); p += detailsB.length;
+  buf[p++] = 2; // version 2: minimal (currencyIdx u8 + budget u8)
+  buf[p++] = clampCurrencyIdx(currencyIdx);
+  buf[p++] = clampBudget(budget);
   buf[p++] = items.length;
   buf[p++] = tokenLen & 0xff;
   buf[p++] = (tokenLen >>> 8) & 0xff;
@@ -1169,23 +1175,24 @@ function decodeOrgToken(tokenStr) {
   try {
     const env = fromBase64Url(tokenStr);
     const buf = openBytes(env, DOMAIN_ORG);
-    if (!buf || buf.length < 6 || buf[0] !== 1) return null;
+    if (!buf || buf.length < 6 || buf[0] !== 2) return null;
     let p = 1;
-    const readStr = () => {
-      if (p >= buf.length) return null;
-      const len = buf[p++];
-      if (p + len > buf.length) return null;
-      const s = UTF8_DEC.decode(buf.subarray(p, p + len));
-      p += len;
-      return s;
-    };
-    const title = readStr();
-    const details = readStr();
-    if (title === null || details === null || p + 3 > buf.length) return null;
+    const currencyIdx = buf[p++];
+    const budget = buf[p++];
+    if (currencyIdx >= CURRENCIES.length) return null;
     const count = buf[p++];
     const tokenLen = buf[p] | (buf[p + 1] << 8);
     p += 2;
     if (count < 3 || tokenLen < 13) return null;
+
+    const readStr = () => {
+      if (p >= buf.length) return null;
+      const len = buf[p++];
+      if (len > MAX_NAME_BYTES || p + len > buf.length) return null;
+      const s = UTF8_DEC.decode(buf.subarray(p, p + len));
+      p += len;
+      return s;
+    };
 
     const items = [];
     for (let i = 0; i < count; i++) {
@@ -1196,7 +1203,7 @@ function decodeOrgToken(tokenStr) {
       items.push({ giver, token: toBase64Url(rawTok), sent: false });
     }
     if (p !== buf.length) return null;
-    return { title, details, items, orgToken: tokenStr };
+    return { currencyIdx, budget, items, orgToken: tokenStr };
   } catch (_) {
     return null;
   }
@@ -1208,7 +1215,7 @@ function decodeOrgToken(tokenStr) {
 
 function groupLabel(g) {
   if (!g) return "None";
-  return "House " + String.fromCharCode(64 + g);
+  return g <= 26 ? "House " + String.fromCharCode(64 + g) : "House " + g;
 }
 
 function buildAllowedMasks(n, groups, pairs) {
@@ -1419,15 +1426,13 @@ function solveDraw(names, groups, pairs) {
    4. STATE & STORAGE (localStorage Draft + Sealed Dispatch, Zero Plaintext Pairs)
    ========================================================================== */
 
-const LS_DRAFT    = "ss_draft_v1";
-const LS_DISPATCH = "ss_dispatch_v1";
+const LS_DRAFT    = "ss_draft_v2";
+const LS_DISPATCH = "ss_dispatch_v2";
 
 function defaultDraft() {
-  const yr = new Date().getFullYear();
   return {
-    title: "Secret Santa " + yr,
-    eventDate: `${yr}-12-25`,
-    details: "£50 limit",
+    currencyIdx: 0,
+    budget: 50,
     rows: [
       { name: "", group: 0, note: "" },
       { name: "", group: 0, note: "" },
@@ -1454,7 +1459,30 @@ function saveJson(key, val) {
   } catch (_) {}
 }
 
-let draftState = loadJson(LS_DRAFT) || defaultDraft();
+function normalizeDraft(raw) {
+  const base = defaultDraft();
+  if (!raw || typeof raw !== "object") return base;
+  const rows = Array.isArray(raw.rows) && raw.rows.length >= 3
+    ? raw.rows.map(r => ({
+        name: clampUtf8Str(r && r.name, MAX_NAME_BYTES),
+        group: Number.isInteger(r && r.group) && r.group >= 0 ? r.group : 0,
+        note: clampUtf8Str(r && r.note, MAX_NOTE_BYTES)
+      }))
+    : base.rows;
+  const pairs = Array.isArray(raw.pairs)
+    ? raw.pairs.filter(p => Array.isArray(p) && p.length === 2 &&
+        Number.isInteger(p[0]) && Number.isInteger(p[1]) &&
+        p[0] >= 0 && p[0] < rows.length && p[1] >= 0 && p[1] < rows.length && p[0] !== p[1])
+    : [];
+  return {
+    currencyIdx: clampCurrencyIdx(raw.currencyIdx),
+    budget: typeof raw.budget === "number" ? clampBudget(raw.budget) : base.budget,
+    rows,
+    pairs
+  };
+}
+
+let draftState = normalizeDraft(loadJson(LS_DRAFT));
 let dispatchState = loadJson(LS_DISPATCH);
 
 /* ==========================================================================
@@ -1509,10 +1537,22 @@ function esc(s) {
 }
 
 function formatNoteHtml(note) {
-  return esc(note).replace(
-    /(https?:\/\/[^\s<>"')]+)/g,
-    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
-  );
+  const src = String(note || "");
+  const urlRe = /https?:\/\/[^\s<>"')]+/g;
+  let out = "";
+  let last = 0;
+  let m;
+  while ((m = urlRe.exec(src)) !== null) {
+    let url = m[0];
+    const trimmed = url.replace(/[.,;:!?]+$/, "");
+    if (trimmed.length > 8) url = trimmed;
+    out += esc(src.slice(last, m.index));
+    const safeUrl = esc(url);
+    out += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>`;
+    last = m.index + url.length;
+  }
+  out += esc(src.slice(last));
+  return out;
 }
 
 function activeDraftSummary() {
@@ -1551,13 +1591,11 @@ function renderSetupView() {
     const demoBtn = document.createElement("button");
     demoBtn.textContent = "Load Example";
     demoBtn.onclick = () => {
-      const yr = new Date().getFullYear();
       draftState = {
-        title: "Family Secret Santa " + yr,
-        eventDate: `${yr}-12-25`,
-        details: "£50 budget",
+        currencyIdx: 0,
+        budget: 50,
         rows: [
-          { name: "Alice", group: 1, note: "Loves dark roast coffee & wool socks" },
+          { name: "Alice", group: 1, note: "Dark roast coffee & wool socks" },
           { name: "Bob",   group: 1, note: "Sci-fi paperbacks, hot sauce" },
           { name: "Carol", group: 2, note: "Watercolors, herbal tea" },
           { name: "Dave",  group: 2, note: "Board games, dark chocolate" },
@@ -1573,7 +1611,7 @@ function renderSetupView() {
   }
 
   const maxGroupUsed = draftState.rows.reduce((m, r) => Math.max(m, r.group || 0), 0);
-  const groupOptionCount = Math.min(16, Math.max(4, maxGroupUsed + 2));
+  const groupOptionCount = Math.min(32, Math.max(4, maxGroupUsed + 2));
 
   let rowsHtml = "";
   for (let i = 0; i < draftState.rows.length; i++) {
@@ -1585,9 +1623,9 @@ function renderSetupView() {
     rowsHtml += `
       <div class="roster-row" data-row="${i}">
         <span class="idx">${i + 1}.</span>
-        <input type="text" class="name-input" data-idx="${i}" placeholder="Participant name" value="${esc(r.name)}">
+        <input type="text" class="name-input" data-idx="${i}" maxlength="16" placeholder="Name (max 16B)" value="${esc(r.name)}">
         <select class="group-select" data-idx="${i}" aria-label="Household group">${opts}</select>
-        <input type="text" class="note-input" data-idx="${i}" placeholder="Optional wishlist / size / hint" value="${esc(r.note)}">
+        <input type="text" class="note-input" data-idx="${i}" maxlength="32" placeholder="Optional hint (max 32B)" value="${esc(r.note)}">
         <button type="button" class="icon-btn del-row" data-idx="${i}" title="Remove row" ${draftState.rows.length <= 3 ? "disabled" : ""}>&times;</button>
       </div>
     `;
@@ -1611,21 +1649,23 @@ function renderSetupView() {
     `;
   });
 
+  let currencyOpts = "";
+  const curIdx = clampCurrencyIdx(draftState.currencyIdx);
+  CURRENCIES.forEach((c, idx) => {
+    currencyOpts += `<option value="${idx}"${idx === curIdx ? " selected" : ""}>${esc(c.label)}</option>`;
+  });
+
   appEl.innerHTML = `
     <section class="card">
-      <h2>1. Event Details</h2>
-      <div class="grid-3">
+      <h2>1. Gift Budget <span style="font-weight:400;color:var(--muted);font-size:13px;">(Optional)</span></h2>
+      <div class="grid-2">
         <div>
-          <label class="field" for="evTitle">Event Name</label>
-          <input id="evTitle" type="text" placeholder="e.g. Family Secret Santa 2026" value="${esc(draftState.title)}">
+          <label class="field" for="evCurrency">Currency</label>
+          <select id="evCurrency">${currencyOpts}</select>
         </div>
         <div>
-          <label class="field" for="evDate">Exchange Date (optional)</label>
-          <input id="evDate" type="date" value="${esc(draftState.eventDate || "")}">
-        </div>
-        <div>
-          <label class="field" for="evDetails">Budget / Note</label>
-          <input id="evDetails" type="text" placeholder="e.g. £50 limit" value="${esc(draftState.details)}">
+          <label class="field" for="evBudget">Budget Limit (0–255, 0 = none)</label>
+          <input id="evBudget" type="number" min="0" max="255" step="1" inputmode="numeric" placeholder="0 = no limit" value="${draftState.budget > 0 ? draftState.budget : ""}">
         </div>
       </div>
     </section>
@@ -1670,22 +1710,35 @@ function renderSetupView() {
   updateLiveValidation();
 
   // Wire events without full re-render on typing so cursor stays put
-  document.getElementById("evTitle").addEventListener("input", e => {
-    draftState.title = e.target.value;
+  document.getElementById("evCurrency").addEventListener("change", e => {
+    draftState.currencyIdx = clampCurrencyIdx(e.target.value);
     saveJson(LS_DRAFT, draftState);
   });
-  document.getElementById("evDate").addEventListener("input", e => {
-    draftState.eventDate = e.target.value;
+  const evBudgetEl = document.getElementById("evBudget");
+  evBudgetEl.addEventListener("input", e => {
+    const raw = e.target.value;
+    if (raw === "") {
+      draftState.budget = 0;
+    } else {
+      const clamped = clampBudget(raw);
+      draftState.budget = clamped;
+      if (raw !== "0" && String(clamped) !== raw) {
+        e.target.value = clamped > 0 ? String(clamped) : "";
+      }
+    }
     saveJson(LS_DRAFT, draftState);
   });
-  document.getElementById("evDetails").addEventListener("input", e => {
-    draftState.details = e.target.value;
+  evBudgetEl.addEventListener("blur", e => {
+    draftState.budget = clampBudget(e.target.value);
+    e.target.value = draftState.budget > 0 ? String(draftState.budget) : "";
     saveJson(LS_DRAFT, draftState);
   });
 
   appEl.querySelectorAll(".name-input").forEach(inp => {
     const idx = Number(inp.dataset.idx);
     inp.addEventListener("input", () => {
+      const clamped = clampUtf8Str(inp.value, MAX_NAME_BYTES);
+      if (clamped !== inp.value) inp.value = clamped;
       draftState.rows[idx].name = inp.value;
       saveJson(LS_DRAFT, draftState);
       refreshPairDropdownLabels();
@@ -1702,6 +1755,8 @@ function renderSetupView() {
   appEl.querySelectorAll(".note-input").forEach(inp => {
     const idx = Number(inp.dataset.idx);
     inp.addEventListener("input", () => {
+      const clamped = clampUtf8Str(inp.value, MAX_NOTE_BYTES);
+      if (clamped !== inp.value) inp.value = clamped;
       draftState.rows[idx].note = inp.value;
       saveJson(LS_DRAFT, draftState);
     });
@@ -1787,12 +1842,11 @@ function renderSetupView() {
       return;
     }
     const sealed = buildSealedBatch(
-      draftState.title || "Secret Santa",
-      draftState.details || "",
+      draftState.currencyIdx,
+      draftState.budget,
       check.names,
       check.notes,
-      fresh.perm,
-      draftState.eventDate || ""
+      fresh.perm
     );
     sealed.singleLoop = fresh.singleLoop;
     dispatchState = sealed;
@@ -1815,14 +1869,37 @@ function focusOrCreateRow(targetIdx) {
 function refreshPairDropdownLabels() {
   const selA = document.getElementById("pairA");
   const selB = document.getElementById("pairB");
-  if (!selA || !selB) return;
-  const curA = selA.value, curB = selB.value;
-  let opts = `<option value="">Select person…</option>`;
-  draftState.rows.forEach((r, idx) => {
-    if (r.name.trim()) opts += `<option value="${idx}">${esc(r.name.trim())}</option>`;
-  });
-  selA.innerHTML = opts; selA.value = curA;
-  selB.innerHTML = opts; selB.value = curB;
+  if (selA && selB) {
+    const curA = selA.value, curB = selB.value;
+    let opts = `<option value="">Select person…</option>`;
+    draftState.rows.forEach((r, idx) => {
+      if (r.name.trim()) opts += `<option value="${idx}">${esc(r.name.trim())}</option>`;
+    });
+    selA.innerHTML = opts; selA.value = curA;
+    selB.innerHTML = opts; selB.value = curB;
+  }
+  const pillsEl = document.getElementById("pairPills");
+  if (pillsEl) {
+    let pillsHtml = "";
+    draftState.pairs.forEach(([a, b], pIdx) => {
+      const na = (draftState.rows[a] && draftState.rows[a].name.trim()) || `#${a + 1}`;
+      const nb = (draftState.rows[b] && draftState.rows[b].name.trim()) || `#${b + 1}`;
+      pillsHtml += `
+        <span class="pill">
+          ${esc(na)} &harr; ${esc(nb)}
+          <button type="button" class="del-pair" data-pidx="${pIdx}" title="Remove rule">&times;</button>
+        </span>
+      `;
+    });
+    pillsEl.innerHTML = pillsHtml;
+    pillsEl.querySelectorAll(".del-pair").forEach(btn => {
+      btn.addEventListener("click", () => {
+        draftState.pairs.splice(Number(btn.dataset.pidx), 1);
+        saveJson(LS_DRAFT, draftState);
+        renderSetupView();
+      });
+    });
+  }
 }
 
 function updateLiveValidation() {
@@ -2009,13 +2086,15 @@ function renderDispatchView(batch, fromOrgHash) {
     `;
   });
 
+  const budgetText = formatBudget(batch.currencyIdx, batch.budget);
+
   appEl.innerHTML = `
     ${isLocalFile ? `<div class="banner warn"><strong>Local <code>file://</code> mode:</strong> Copied links work in tabs on this computer for testing. Host <code>index.html</code> on any static <code>https://</code> URL before sending links to other people.</div>` : ""}
     ${fromOrgHash ? `<div class="banner ok">Loaded Organizer Backup Link — you can re-copy anyone's assignment below without seeing pairings.</div>` : ""}
     <section class="card">
-      <h2>Send Private Links — ${esc(batch.title)}</h2>
+      <h2>Send Private Links</h2>
       <p class="sub">
-        ${batch.details ? `${esc(batch.details)} &bull; ` : ""}
+        ${budgetText ? `${esc(budgetText)} budget &bull; ` : ""}
         <strong>${sentCount} of ${batch.items.length}</strong> sent
       </p>
       ${auditHtml}
@@ -2064,7 +2143,7 @@ function renderDispatchView(batch, fromOrgHash) {
       const idx = Number(btn.dataset.idx);
       const it = batch.items[idx];
       const url = makeShareUrl("s1", it.token);
-      const msg = `Hi ${it.giver}! Here is your personal Secret Santa link for ${batch.title}${batch.details ? ` (${batch.details})` : ""}:\n${url}`;
+      const msg = `Hi ${it.giver}! Here is your personal Secret Santa link${budgetText ? ` (${budgetText} budget)` : ""}:\n${url}`;
       await copyText(msg, `Copied message for ${it.giver}`);
       markSent(idx, true);
     });
@@ -2077,8 +2156,8 @@ function renderDispatchView(batch, fromOrgHash) {
       const url = makeShareUrl("s1", it.token);
       try {
         await navigator.share({
-          title: batch.title,
-          text: `Hi ${it.giver}! Tap to reveal your Secret Santa assignment for ${batch.title}:`,
+          title: "Secret Santa",
+          text: `Hi ${it.giver}! Tap to reveal your Secret Santa assignment${budgetText ? ` (${budgetText} budget)` : ""}:`,
           url
         });
         markSent(idx, true);
@@ -2233,58 +2312,14 @@ const SVG_HOLLY = `
     <circle cx="35.6" cy="19.6" r="1.2" fill="#f9b5b2"/>
   </svg>`;
 
-function renderParticipantView(card, revealed) {
-  document.body.classList.add("player-mode");
-  topActionsEl.innerHTML = "";
-
-  if (!card) {
-    appEl.innerHTML = `
-      <section class="xmas-card">
-        <div class="xmas-crest">${SVG_WAX_SEAL}</div>
-        <div class="xmas-kicker">Invalid Link</div>
-        <h2 class="xmas-title">This envelope looks incomplete</h2>
-        <p class="xmas-sub">Make sure you copied the entire URL including everything after the <code>#</code> symbol, or ask the organizer to re-send your link.</p>
-        <button type="button" class="xmas-btn-ghost" onclick="window.location.hash='';">Create a New Secret Santa</button>
-      </section>
-    `;
-    return;
-  }
-
-  const dateText = formatDisplayDate(card.eventDate);
-  const metaParts = [dateText, card.details].filter(Boolean);
-  const metaHtml = metaParts.length
-    ? `<div class="xmas-meta">${esc(metaParts.join(" • "))}</div>`
-    : `<div style="height:8px;"></div>`;
-
-  if (!revealed) {
-    appEl.innerHTML = `
-      <section class="xmas-card">
-        <div class="xmas-crest">${SVG_WAX_SEAL}</div>
-        <div class="xmas-kicker">${esc(card.title)}</div>
-        ${metaHtml}
-        <h2 class="xmas-title">For ${esc(card.giver)}</h2>
-        <p class="xmas-sub">
-          Your private Secret Santa envelope is sealed and ready.<br>
-          <strong>If you are not ${esc(card.giver)}, close this tab now</strong> so nothing is spoiled!
-        </p>
-        <button type="button" class="xmas-btn" id="revealBtn">Open Envelope &amp; Reveal</button>
-      </section>
-      <div class="footer-note">Want to run your own draw? <a href="${esc(baseUrl())}">Create a Secret Santa</a></div>
-    `;
-    document.getElementById("revealBtn").addEventListener("click", () => {
-      renderParticipantView(card, true);
-    });
-    return;
-  }
-
 function initScratchFoil(canvas, onCleared) {
   if (!canvas || !canvas.getContext) {
     onCleared();
     return;
   }
   const rect = canvas.getBoundingClientRect();
-  const cssW = Math.max(120, Math.round(rect.width));
-  const cssH = Math.max(60, Math.round(rect.height));
+  const cssW = Math.max(120, Math.round(canvas.offsetWidth || rect.width));
+  const cssH = Math.max(60, Math.round(canvas.offsetHeight || rect.height));
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
@@ -2328,7 +2363,9 @@ function initScratchFoil(canvas, onCleared) {
 
   const getPt = (e) => {
     const r = canvas.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    const scaleX = r.width ? cssW / r.width : 1;
+    const scaleY = r.height ? cssH / r.height : 1;
+    return { x: (e.clientX - r.left) * scaleX, y: (e.clientY - r.top) * scaleY };
   };
 
   const scratchTo = (pt) => {
@@ -2390,10 +2427,53 @@ function initScratchFoil(canvas, onCleared) {
   canvas.addEventListener("pointercancel", endStroke);
 }
 
+function renderParticipantView(card, revealed) {
+  document.body.classList.add("player-mode");
+  topActionsEl.innerHTML = "";
+
+  if (!card) {
+    appEl.innerHTML = `
+      <section class="xmas-card">
+        <div class="xmas-crest">${SVG_WAX_SEAL}</div>
+        <div class="xmas-kicker">Invalid Link</div>
+        <h2 class="xmas-title">This envelope looks incomplete</h2>
+        <p class="xmas-sub">Make sure you copied the entire URL including everything after the <code>#</code> symbol, or ask the organizer to re-send your link.</p>
+        <button type="button" class="xmas-btn-ghost" onclick="window.location.hash='';">Create a New Secret Santa</button>
+      </section>
+    `;
+    return;
+  }
+
+  const budgetText = formatBudget(card.currencyIdx, card.budget);
+  const metaHtml = budgetText
+    ? `<div class="xmas-meta">${esc(budgetText)} budget</div>`
+    : `<div style="height:8px;"></div>`;
+
+  if (!revealed) {
+    appEl.innerHTML = `
+      <section class="xmas-card">
+        <div class="xmas-crest">${SVG_WAX_SEAL}</div>
+        <div class="xmas-kicker">Secret Santa</div>
+        ${metaHtml}
+        <h2 class="xmas-title">For ${esc(card.giver)}</h2>
+        <p class="xmas-sub">
+          Your private Secret Santa envelope is sealed and ready.<br>
+          <strong>If you are not ${esc(card.giver)}, close this tab now</strong> so nothing is spoiled!
+        </p>
+        <button type="button" class="xmas-btn" id="revealBtn">Open Envelope &amp; Reveal</button>
+      </section>
+      <div class="footer-note">Want to run your own draw? <a href="${esc(baseUrl())}">Create a Secret Santa</a></div>
+    `;
+    document.getElementById("revealBtn").addEventListener("click", () => {
+      renderParticipantView(card, true);
+    });
+    return;
+  }
+
   appEl.innerHTML = `
     <section class="xmas-card xmas-unwrap">
       <div class="xmas-crest">${SVG_HOLLY}</div>
-      <div class="xmas-kicker">${esc(card.title)}</div>
+      <div class="xmas-kicker">Secret Santa</div>
       ${metaHtml}
       <div style="font-size:14.5px;color:#5c564b;">${esc(card.giver)}, you are Secret Santa for:</div>
       <div class="xmas-name-tag" id="nameTag">
@@ -2460,6 +2540,10 @@ function route() {
     const orgToken = cleanHashToken(hash.slice(5));
     const orgBatch = decodeOrgToken(orgToken);
     if (orgBatch) {
+      if (dispatchState && dispatchState.orgToken === orgBatch.orgToken && Array.isArray(dispatchState.items)) {
+        const prevSent = new Map(dispatchState.items.map(it => [it.token, !!it.sent]));
+        orgBatch.items.forEach(it => { if (prevSent.get(it.token)) it.sent = true; });
+      }
       dispatchState = orgBatch;
       saveJson(LS_DISPATCH, dispatchState);
       renderDispatchView(orgBatch, true);

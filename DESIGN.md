@@ -7,7 +7,7 @@ Most Secret Santa web apps treat "shuffle `N` strings and show each person one s
 None of that belongs to the problem.
 
 At the hardware/network level, Secret Santa is:
-1. **Input:** `N` participant names (`3 <= N <= 64`), optional gift notes, household/pair exclusions, and an event header (`title`, `date/budget`).
+1. **Input:** `N` participant names (`3 <= N <= 64`), optional gift notes, household/pair exclusions, and an optional compact budget (`currency` + 1-byte `uint8` limit).
 2. **Transform:** Compute a random valid permutation `P` where `P[i] != i` and `(i, P[i])` is not excluded.
 3. **Output:** Produce `N` opaque, equal-length URLs (`index.html#<payload>`) that the organizer sends out 1-to-1, plus an explicit **"Tap to Reveal"** gate on open.
 
@@ -51,8 +51,8 @@ No classes, no ORM, no nested state trees. Just flat data:
 ```js
 // Organizer working state (only exists before/during draw)
 const draft = {
-  title: "Family Secret Santa 2026",
-  details: "Dec 25 • £50 limit",     // Freeform date / budget subtitle
+  currencyIdx: 0,                    // 1-byte currency symbol enum (0 = £, 1 = $, 2 = €, ...)
+  budget:  50,                       // 1-byte uint (0..255; 0 = no budget)
   names:   ["Alice", "Bob", "Carol", "Dave"],
   notes:   ["Likes tea", "", "Size M socks", "Sci-fi books"],
   group:   [1, 1, 2, 0],             // 0 = none, >0 = Household ID (auto mutual exclusion)
@@ -104,17 +104,15 @@ Strings are UTF-8 encoded via `TextEncoder` with `u8` / `u16` byte lengths (no J
 ```
 Offset  Size   Field
 ──────  ─────  ─────────────────────────────────────────────
-0       1      Version byte (0x01)
-1       1      titleLen (B1)
-2..     B1     title UTF-8 bytes
-..      1      detailsLen (B2)
-..      B2     details UTF-8 bytes
-..      1      giverLen (B3)
-..      B3     giverName UTF-8 bytes
-..      1      receiverLen (B4)
-..      B4     receiverName UTF-8 bytes
-..      2      noteLen (B5, uint16 little-endian)
-..      B5     receiverNote UTF-8 bytes
+0       1      Version byte (0x03)
+1       1      currencyIdx (uint8 index into CURRENCIES)
+2       1      budget (uint8, 0..255; 0 = no budget)
+3       1      giverLen (B1, max 16)
+4..     B1     giverName UTF-8 bytes (max 16 bytes)
+..      1      receiverLen (B2, max 16)
+..      B2     receiverName UTF-8 bytes (max 16 bytes)
+..      1      noteLen (B3, max 32)
+..      B3     receiverNote UTF-8 bytes (max 32 bytes)
 ..      pad    0x00 padding bytes up to batch maxCardBytes
 ```
 
@@ -135,7 +133,7 @@ Typical URL size for a 10-person family exchange with notes: **~140–220 charac
 
 ### Organizer Backup Payload (`#org.<base64url>`)
 To let the organizer bookmark or re-open the dispatch list on another device without storing plaintext pairings, `#org.<blob>` packs:
-* `version (0x01)` + length-prefixed `title` and `details` (for the Dispatch header).
+* `version (0x02)` + `currencyIdx (u8)` + `budget (u8)` (for the Dispatch header).
 * `count (u8)` + shared `tokenByteLen (u16)` (since every sealed card in a batch is identical in size).
 * `count` entries of `giverName` + raw binary `s1` token (`nonce || maskedPayload`, avoiding double-Base64 bloat).
 
@@ -144,7 +142,7 @@ To let the organizer bookmark or re-open the dispatch list on another device wit
 ## 6. UI Screens & User Flows
 
 ### Screen A: Organizer Setup (`location.hash === ""`)
-* **Event Header:** Event Name + Date/Budget line.
+* **Gift Budget:** Currency symbol dropdown + 1-byte numeric budget (`0–255`, `0` = no limit).
 * **Participant Table:** Fast keyboard-first entry (`Enter` adds next row):
   * `Name` | `Household / Group pill` (e.g., click to cycle or assign Couple A, Couple B, etc.) | `Gift Note / Wishlist (optional)` | `[+ Rule]` (only if custom non-household pair exclusion is needed).
 * **Live Feasibility Indicator:** Immediately warns if constraints make a draw impossible *before* clicking Generate.
@@ -159,10 +157,10 @@ To let the organizer bookmark or re-open the dispatch list on another device wit
 ### Screen C: Participant Gate & Reveal (`#s1.<blob>`)
 * **Zero Open-Graph Spoilers:** Static `<meta>` tags say only `"Secret Santa Assignment"`—chat preview bots cannot execute JS or read `#s1...`, and even headless previewers only hit the Gate screen.
 * **Step 1 — Anti-Accident Gate:**
-  * Displays event title (`"Family Secret Santa 2026"`) and asks:
-    > **"Hi Alice! Ready to see who you're buying a gift for?"**
-    > *(If you aren't Alice, close this link now!)*
-    > **`[ Tap to Reveal My Person ]`**
+  * Displays `"Secret Santa"`, optional compact budget pill (e.g. `£50 budget`), and asks:
+    > **"For Alice"**
+    > *(If you are not Alice, close this tab now!)*
+    > **`[ Open Envelope & Reveal ]`**
   * Protects the organizer if they accidentally tap a link instead of copying it!
 * **Step 2 — Reveal Card:**
-  * Shows **`receiverName`**, **`details`** (budget/date), and **`receiverNote`** (wishlist/sizes).
+  * Shows **`receiverName`** (under scratch-off gold foil), optional **`budget`**, and **`receiverNote`** (wishlist/sizes).

@@ -251,25 +251,29 @@ const tStart = performance.now();
 {
   for (let b = 0; b < 100; b++) {
     const n = 4 + (b % 15);
-    const names = Array.from({ length: n }, (_, i) => i === 0 ? "Al" : `Participant_${i}_${"x".repeat(i % 7)}`);
+    const names = Array.from({ length: n }, (_, i) => i === 0 ? "Al" : `User_${i}_${"x".repeat(i % 7)}`);
     const groups = Array.from({ length: n }, (_, i) => i < 4 ? Math.floor(i / 2) + 1 : 0);
-    const notes = Array.from({ length: n }, (_, i) => i === 1 ? "🎁 ".repeat(30) + "Long wishlist!" : (i % 2 ? "Tea" : ""));
+    const notes = Array.from({ length: n }, (_, i) => i === 1 ? "🎁 ".repeat(5) + "Books!" : (i % 2 ? "Tea" : ""));
 
     const solved = sandbox.solveDraw(names, groups, []);
     assertValidAssignment(solved, n, groups, []);
 
-    const batch = sandbox.buildSealedBatch("Family Santa", "Dec 25 • £50 limit", names, notes, solved.perm);
+    const batch = sandbox.buildSealedBatch(0, 50, names, notes, solved.perm);
     const tokLens = new Set(batch.items.map(it => it.token.length));
     assert.equal(tokLens.size, 1, "Equal-length URL invariant violated");
 
     const unpackedOrg = sandbox.decodeOrgToken(batch.orgToken);
     assert(unpackedOrg && unpackedOrg.items.length === n);
+    assert.equal(unpackedOrg.currencyIdx, 0);
+    assert.equal(unpackedOrg.budget, 50);
 
     const decodedReceivers = new Set();
     for (let i = 0; i < n; i++) {
       assert.equal(unpackedOrg.items[i].token, batch.items[i].token);
       const card = sandbox.decodeCardToken(unpackedOrg.items[i].token);
       assert(card);
+      assert.equal(card.currencyIdx, 0);
+      assert.equal(card.budget, 50);
       assert.equal(card.giver, names[i]);
       assert.equal(card.receiver, names[solved.perm[i]]);
       assert.equal(card.note, notes[solved.perm[i]]);
@@ -309,31 +313,77 @@ const tStart = performance.now();
   console.log("PASS [7/8]: Web Share guard blocks file:// and Desktop Windows UWP bridge");
 }
 
-/* 8. Date Embed (2-byte), Wishlist Links & Grand Reveal SVG */
+/* 8. Compact Currency + 1-Byte Budget, Wishlist Links & Grand Reveal SVG */
 {
-  // Date encoding round-trips & invalid date rejection
-  for (const d of ["2020-01-01", "2026-12-25", "2028-02-29", "2099-12-31"]) {
-    assert.equal(sandbox.decodeDateU16(sandbox.encodeDateU16(d)), d, `Date round-trip failed for ${d}`);
-  }
-  assert.equal(sandbox.encodeDateU16(""), 0);
-  assert.equal(sandbox.encodeDateU16("2026-02-30"), 0);
+  // Budget clamping & formatting
+  assert.equal(sandbox.clampBudget(""), 0);
+  assert.equal(sandbox.clampBudget(-10), 0);
+  assert.equal(sandbox.clampBudget(0), 0);
+  assert.equal(sandbox.clampBudget(50), 50);
+  assert.equal(sandbox.clampBudget(255), 255);
+  assert.equal(sandbox.clampBudget(300), 255);
+  assert.equal(sandbox.formatBudget(0, 0), "");
+  assert.equal(sandbox.formatBudget(0, 50), "£50");
+  assert.equal(sandbox.formatBudget(1, 25), "$25");
+  assert.equal(sandbox.formatBudget(2, 255), "€255");
+  assert.equal(sandbox.formatBudget(6, 100), "CHF 100");
+  assert.equal(sandbox.formatBudget(7, 200), "200 kr");
 
-  // Batch with eventDate round-trip
+  // Minimal raw card size check (no title, no date; 1-byte currency + 1-byte uint budget + 1-byte noteLen)
+  const minRaw = sandbox.serializeCardRaw({ currencyIdx: 2, budget: 255, giver: "Alice", receiver: "Bob", note: "" });
+  assert.equal(minRaw.length, 14, `Expected 14-byte minimal card, got ${minRaw.length}`);
+  const minParsed = sandbox.parseCardRaw(minRaw);
+  assert.deepEqual({ ...minParsed }, { currencyIdx: 2, budget: 255, giver: "Alice", receiver: "Bob", note: "" });
+
+  // Max UTF-8 byte clamping (16B names, 32B note, safe on multi-byte UTF-8 boundaries)
+  const overRaw = sandbox.serializeCardRaw({
+    currencyIdx: 0,
+    budget: 50,
+    giver: "ABCDEFGHIJKLMNOPQRST", // 20 ASCII bytes -> 16
+    receiver: "🎁🎁🎁🎁🎁",         // 20 UTF-8 bytes (5x4B) -> 16 (4 emojis)
+    note: "a".repeat(30) + "🎁"     // 34 UTF-8 bytes -> 30 (must not split 4B emoji)
+  });
+  assert.equal(overRaw.length, 6 + 16 + 16 + 30);
+  const overParsed = sandbox.parseCardRaw(overRaw);
+  assert.equal(overParsed.giver, "ABCDEFGHIJKLMNOP");
+  assert.equal(overParsed.receiver, "🎁🎁🎁🎁");
+  assert.equal(overParsed.note, "a".repeat(30));
+
+  const maxRaw = sandbox.serializeCardRaw({
+    currencyIdx: 0,
+    budget: 255,
+    giver: "G".repeat(16),
+    receiver: "R".repeat(16),
+    note: "N".repeat(32)
+  });
+  assert.equal(maxRaw.length, 70, `Expected 70-byte hard max card, got ${maxRaw.length}`);
+
+  // Batch with currency + 1-byte uint budget round-trip
   const names = ["Alice", "Bob", "Carol", "Dave"];
-  const notes = ["", "Wishlist: https://example.com/list <script>alert(1)</script>", "", ""];
+  const notes = ["", "https://example.com/list", "", ""];
   const solved = sandbox.solveDraw(names, [1, 1, 2, 2], []);
-  const batch = sandbox.buildSealedBatch("Family Santa", "£50 limit", names, notes, solved.perm, "2026-12-25");
+  const batch = sandbox.buildSealedBatch(2, 75, names, notes, solved.perm);
 
   const edges = [];
   for (const it of batch.items) {
     const card = sandbox.decodeCardToken(it.token);
-    assert.equal(card.eventDate, "2026-12-25");
+    assert.equal(card.currencyIdx, 2);
+    assert.equal(card.budget, 75);
     edges.push([card.giver, card.receiver]);
   }
 
-  // Wishlist auto-link + XSS escaping
-  const htmlNote = sandbox.formatNoteHtml("Check https://example.com/wish & <b>bold</b>");
-  assert(htmlNote.includes('<a href="https://example.com/wish" target="_blank" rel="noopener noreferrer">https://example.com/wish</a>'));
+  // Empty names must be rejected by parseCardRaw
+  assert.equal(sandbox.parseCardRaw(sandbox.serializeCardRaw({ currencyIdx: 0, budget: 50, giver: "", receiver: "Bob", note: "" })), null);
+  assert.equal(sandbox.parseCardRaw(sandbox.serializeCardRaw({ currencyIdx: 0, budget: 50, giver: "Alice", receiver: "", note: "" })), null);
+
+  // Household labels beyond 26 stay readable (no ASCII '[' overflow)
+  assert.equal(sandbox.groupLabel(1), "House A");
+  assert.equal(sandbox.groupLabel(26), "House Z");
+  assert.equal(sandbox.groupLabel(27), "House 27");
+
+  // Wishlist auto-link + XSS escaping + quoted/punctuated URLs
+  const htmlNote = sandbox.formatNoteHtml('Check "https://example.com/wish". & <b>bold</b>');
+  assert(htmlNote.includes('&quot;<a href="https://example.com/wish" target="_blank" rel="noopener noreferrer">https://example.com/wish</a>&quot;.'));
   assert(!htmlNote.includes("<b>"));
 
   // Grand Reveal cycle decomposition + SVG ring
@@ -370,7 +420,7 @@ const tStart = performance.now();
   assert.equal(badAudit.ok, false);
   assert.equal(badAudit.decodedCount, 3);
 
-  console.log("PASS [8/8]: Date embed, wishlist links, Grand Reveal SVG & Blind Integrity Audit");
+  console.log("PASS [8/8]: Compact currency/budget, wishlist links, Grand Reveal SVG & Blind Integrity Audit");
 }
 
 console.log(`\nALL 8 STRESS SUITES PASSED in ${(performance.now() - tStart).toFixed(0)} ms`);
