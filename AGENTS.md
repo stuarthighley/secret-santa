@@ -27,9 +27,11 @@ This is a **zero-server, zero-dependency, single-file** Secret Santa web app des
    - Maintain domain separation (`DOMAIN_CARD` vs `DOMAIN_ORG`).
 4. **`localStorage` Schema Versioning & State Preservation:**
    - Current keys are `ss_draft_v2` and `ss_dispatch_v2`. Always bump `LS_DISPATCH` if a wire-format change invalidates previously saved tokens so stale draws do not trigger false audit failures.
-   - Opening a bookmarked `#org.` link whose `orgToken` matches the active `dispatchState` must preserve existing `Sent ✓` flags.
+   - Validate `LS_DISPATCH` on load via `normalizeDispatch()`.
+   - Opening a bookmarked `#org.` link whose `orgToken` matches the active `dispatchState` must preserve existing `Sent ✓` flags; opening a `#org.` link with a *different* `orgToken` must never silently overwrite an existing saved `dispatchState` without explicit confirmation.
 5. **Solver Guarantees (`solveDraw`):**
    - Supports `3 <= N <= 64` using `BigInt` bitmasks (`allowed` / `excluded`), symmetric household groups (up to 32 houses in UI; `House A`–`House Z`, then `House 27`–`House 32`), and symmetric custom pair exclusions.
+   - Exact Kuhn's augmenting-path gate (`findExactMatching`) proves feasibility in < 0.1 ms before search and backs Tier 2 so valid graphs never falsely fail; connectivity pre-check (`isGraphConnected`) skips Tier 1A/1B on disconnected graphs.
    - Tier 1A: uniform random single-loop sampling; Tier 1B: randomized Hamiltonian DFS; Tier 2: MRV general derangement fallback only when exclusions mathematically forbid a single loop.
 6. **Windows Chromium `navigator.share` Crash Guard:**
    - Never expose or call `navigator.share()` on `file://` or Desktop Windows (Chromium's UWP `DataTransferManager` bridge crashes the tab with "Aw, Snap!"). Keep `supportsMobileWebShare()` gated to `http:`/`https:` + mobile OS + `navigator.canShare()`.
@@ -39,7 +41,7 @@ This is a **zero-server, zero-dependency, single-file** Secret Santa web app des
    - **No calendar export:** Calendar links/exports were intentionally removed because shared family calendars can expose private `#s1.` URLs.
 8. **Player View, HTML Escaping & Mobile Ergonomics:**
    - Christmas stationery theme (`body.player-mode`) + pure-CSS snowfall + `<canvas>` gold-foil scratch-off reveal apply **only** to the `#s1.` player view.
-   - `initScratchFoil()` must size from `offsetWidth`/`offsetHeight` (not `getBoundingClientRect()`, which is scaled during `.xmas-unwrap`) and map pointer coordinates proportionally across resizes/rotations.
+   - `initScratchFoil()` must size from `offsetWidth`/`offsetHeight` (not `getBoundingClientRect()`, which is scaled during `.xmas-unwrap`), map pointer coordinates proportionally across resizes/rotations, track a single `activePointerId` (no multi-touch cross-slashing), and degrade cleanly if `getContext("2d")` returns `null`.
    - `formatNoteHtml()` must match URLs on raw text *before* HTML-escaping and strip trailing sentence punctuation so `&quot;` or `.` are never swallowed into `href`.
    - Keep `input`/`select` at `font-size: 16px` under `@media (max-width: 620px)` to prevent iOS Safari auto-zoom, and keep `touch-action: none` on `#scratchCanvas`.
 

@@ -1057,9 +1057,10 @@ function clampUtf8Str(str, maxBytes) {
 function clampUtf8(str, maxBytes) {
   const b = UTF8_ENC.encode((str || "").trim());
   if (b.length <= maxBytes) return b;
-  // Walk back to valid UTF-8 boundary
+  // Walk back to valid UTF-8 boundary, then trim any trailing ASCII whitespace exposed by clamping
   let len = maxBytes;
   while (len > 0 && (b[len] & 0xc0) === 0x80) len--;
+  while (len > 0 && (b[len - 1] === 0x20 || b[len - 1] === 0x09 || b[len - 1] === 0x0a || b[len - 1] === 0x0d)) len--;
   return b.subarray(0, len);
 }
 
@@ -1322,84 +1323,139 @@ function checkFeasibilityFast(names, groups, pairs) {
   return { ok: true, allowed };
 }
 
+function isGraphConnected(allowed, n, bitOf) {
+  const fullMask = (1n << BigInt(n)) - 1n;
+  let seen = 1n;
+  let frontier = 1n;
+  while (frontier !== 0n) {
+    let next = 0n;
+    for (let i = 0; i < n; i++) {
+      if ((frontier & bitOf[i]) !== 0n) next |= allowed[i];
+    }
+    frontier = next & ~seen;
+    seen |= frontier;
+  }
+  return seen === fullMask;
+}
+
+// Exact bipartite perfect matching (Kuhn's augmenting paths): O(V * E), zero per-step allocations
+function findExactMatching(allowed, n, bitOf) {
+  const matchR = new Int8Array(n).fill(-1);
+  const seenR = new Uint8Array(n);
+  let stamp = 0;
+
+  const augment = (u) => {
+    const mask = allowed[u];
+    for (let r = 0; r < n; r++) {
+      if ((mask & bitOf[r]) === 0n || seenR[r] === stamp) continue;
+      seenR[r] = stamp;
+      if (matchR[r] === -1 || augment(matchR[r])) {
+        matchR[r] = u;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (let u = 0; u < n; u++) {
+    stamp++;
+    if (!augment(u)) return null;
+  }
+  const perm = new Array(n);
+  for (let r = 0; r < n; r++) perm[matchR[r]] = r;
+  return perm;
+}
+
 function solveDraw(names, groups, pairs) {
   const n = names.length;
   const pre = checkFeasibilityFast(names, groups, pairs);
   if (!pre.ok) return pre;
   const allowed = pre.allowed;
   const fullMask = (1n << BigInt(n)) - 1n;
+  const bitOf = Array.from({ length: n }, (_, i) => 1n << BigInt(i));
 
-  // Tier 1A: Uniform random single-loop sampling (0 -> c1 -> c2 -> ... -> 0)
-  const rest = [];
-  for (let i = 1; i < n; i++) rest.push(i);
-  for (let trial = 0; trial < 2500; trial++) {
-    for (let i = rest.length - 1; i > 0; i--) {
-      const k = randInt(i + 1);
-      const t = rest[i]; rest[i] = rest[k]; rest[k] = t;
-    }
-    if ((allowed[0] & (1n << BigInt(rest[0]))) === 0n) continue;
-    if ((allowed[rest[rest.length - 1]] & 1n) === 0n) continue;
-    let valid = true;
-    for (let i = 0; i < rest.length - 1; i++) {
-      if ((allowed[rest[i]] & (1n << BigInt(rest[i + 1]))) === 0n) {
-        valid = false;
-        break;
-      }
-    }
-    if (valid) {
-      const perm = new Array(n);
-      perm[0] = rest[0];
-      for (let i = 0; i < rest.length - 1; i++) perm[rest[i]] = rest[i + 1];
-      perm[rest[rest.length - 1]] = 0;
-      return { ok: true, perm, singleLoop: true };
-    }
-  }
-
-  // Tier 1B: Randomized Hamiltonian cycle DFS (Warnsdorff heuristic — non-uniform fallback for tight graphs)
-  {
-    const path = new Array(n);
-    const deg = new Uint8Array(n);
-    path[0] = 0;
-    let steps = 0;
-    const dfsCycle = (depth, visitedMask) => {
-      if (++steps > 60000) return false;
-      const prev = path[depth - 1];
-      if (depth === n) {
-        return (allowed[prev] & 1n) !== 0n;
-      }
-      const unvisitedMask = fullMask & ~visitedMask;
-      const candMask = allowed[prev] & unvisitedMask;
-      if (candMask === 0n) return false;
-
-      // Quick lookahead: every unvisited node must still have an exit to unvisited or 0
-      const availTargets = unvisitedMask | 1n;
-      for (let u = 1; u < n; u++) {
-        const bit = 1n << BigInt(u);
-        if ((visitedMask & bit) === 0n && (allowed[u] & availTargets) === 0n) return false;
-      }
-
-      const cands = maskToShuffledIndices(candMask, n);
-      // Precompute remaining degree once per candidate before sorting
-      for (let i = 0; i < cands.length; i++) {
-        const c = cands[i];
-        deg[c] = popcountBig(allowed[c] & unvisitedMask);
-      }
-      cands.sort((a, b) => deg[a] - deg[b]);
-      for (const next of cands) {
-        path[depth] = next;
-        if (dfsCycle(depth + 1, visitedMask | (1n << BigInt(next)))) return true;
-      }
-      return false;
+  // Exact feasibility gate (< 0.1 ms): proves a valid derangement exists before any search
+  const exactFallbackPerm = findExactMatching(allowed, n, bitOf);
+  if (!exactFallbackPerm) {
+    return {
+      ok: false,
+      error: "No valid Secret Santa pairing exists under these exclusion rules. Try relaxing a household or pair rule."
     };
+  }
 
-    if (dfsCycle(1, 1n)) {
-      const perm = new Array(n);
-      for (let i = 0; i < n; i++) perm[path[i]] = path[(i + 1) % n];
-      return { ok: true, perm, singleLoop: true };
+  // Tier 1 (Single Hamiltonian Cycle) is only possible if the allowed graph is connected
+  if (isGraphConnected(allowed, n, bitOf)) {
+    // Tier 1A: Uniform random single-loop sampling (0 -> c1 -> c2 -> ... -> 0)
+    const rest = [];
+    for (let i = 1; i < n; i++) rest.push(i);
+    for (let trial = 0; trial < 2500; trial++) {
+      for (let i = rest.length - 1; i > 0; i--) {
+        const k = randInt(i + 1);
+        const t = rest[i]; rest[i] = rest[k]; rest[k] = t;
+      }
+      if ((allowed[0] & bitOf[rest[0]]) === 0n) continue;
+      if ((allowed[rest[rest.length - 1]] & 1n) === 0n) continue;
+      let valid = true;
+      for (let i = 0; i < rest.length - 1; i++) {
+        if ((allowed[rest[i]] & bitOf[rest[i + 1]]) === 0n) {
+          valid = false;
+          break;
+        }
+      }
+      if (valid) {
+        const perm = new Array(n);
+        perm[0] = rest[0];
+        for (let i = 0; i < rest.length - 1; i++) perm[rest[i]] = rest[i + 1];
+        perm[rest[rest.length - 1]] = 0;
+        return { ok: true, perm, singleLoop: true };
+      }
+    }
+
+    // Tier 1B: Randomized Hamiltonian cycle DFS (Warnsdorff heuristic — non-uniform fallback for tight graphs)
+    {
+      const path = new Array(n);
+      const deg = new Uint8Array(n);
+      path[0] = 0;
+      let steps = 0;
+      const dfsCycle = (depth, visitedMask) => {
+        if (++steps > 60000) return false;
+        const prev = path[depth - 1];
+        if (depth === n) {
+          return (allowed[prev] & 1n) !== 0n;
+        }
+        const unvisitedMask = fullMask & ~visitedMask;
+        const candMask = allowed[prev] & unvisitedMask;
+        if (candMask === 0n) return false;
+
+        // Quick lookahead: every unvisited node must still have an exit to unvisited or 0
+        const availTargets = unvisitedMask | 1n;
+        for (let u = 1; u < n; u++) {
+          if ((visitedMask & bitOf[u]) === 0n && (allowed[u] & availTargets) === 0n) return false;
+        }
+
+        const cands = maskToShuffledIndices(candMask, n);
+        // Precompute remaining degree once per candidate before sorting
+        for (let i = 0; i < cands.length; i++) {
+          const c = cands[i];
+          deg[c] = popcountBig(allowed[c] & unvisitedMask);
+        }
+        cands.sort((a, b) => deg[a] - deg[b]);
+        for (const next of cands) {
+          path[depth] = next;
+          if (dfsCycle(depth + 1, visitedMask | bitOf[next])) return true;
+        }
+        return false;
+      };
+
+      if (dfsCycle(1, 1n)) {
+        const perm = new Array(n);
+        for (let i = 0; i < n; i++) perm[path[i]] = path[(i + 1) % n];
+        return { ok: true, perm, singleLoop: true };
+      }
     }
   }
 
-  // Tier 2: General Derangement fallback (MRV heuristic) when single loop is impossible
+  // Tier 2: General Derangement fallback (MRV heuristic, backed by exact Kuhn matching so valid graphs never fail)
   {
     const perm = new Array(n).fill(-1);
     let steps = 0;
@@ -1412,7 +1468,7 @@ function solveDraw(names, groups, pairs) {
       let bestCount = 999;
       let tieCount = 0;
       for (let i = 0; i < n; i++) {
-        if ((giverDoneMask & (1n << BigInt(i))) !== 0n) continue;
+        if ((giverDoneMask & bitOf[i]) !== 0n) continue;
         const c = popcountBig(allowed[i] & ~receiverTakenMask);
         if (c === 0) return false;
         if (c < bestCount) {
@@ -1425,10 +1481,10 @@ function solveDraw(names, groups, pairs) {
       }
 
       const targets = maskToShuffledIndices(allowed[bestGiver] & ~receiverTakenMask, n);
-      const nextGiverMask = giverDoneMask | (1n << BigInt(bestGiver));
+      const nextGiverMask = giverDoneMask | bitOf[bestGiver];
       for (const t of targets) {
         perm[bestGiver] = t;
-        if (dfsMatch(assignedCount + 1, nextGiverMask, receiverTakenMask | (1n << BigInt(t)))) {
+        if (dfsMatch(assignedCount + 1, nextGiverMask, receiverTakenMask | bitOf[t])) {
           return true;
         }
       }
@@ -1441,10 +1497,7 @@ function solveDraw(names, groups, pairs) {
     }
   }
 
-  return {
-    ok: false,
-    error: "No valid Secret Santa pairing exists under these exclusion rules. Try relaxing a household or pair rule."
-  };
+  return { ok: true, perm: exactFallbackPerm, singleLoop: false };
 }
 
 /* ==========================================================================
@@ -1507,8 +1560,25 @@ function normalizeDraft(raw) {
   };
 }
 
+function normalizeDispatch(raw) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.items) || raw.items.length < 3) return null;
+  if (typeof raw.orgToken !== "string" || !raw.orgToken) return null;
+  const items = [];
+  for (const it of raw.items) {
+    if (!it || typeof it.giver !== "string" || !it.giver || typeof it.token !== "string" || !it.token) return null;
+    items.push({ giver: it.giver, token: it.token, sent: !!it.sent });
+  }
+  return {
+    currencyIdx: clampCurrencyIdx(raw.currencyIdx),
+    budget: clampBudget(raw.budget),
+    items,
+    orgToken: raw.orgToken,
+    singleLoop: typeof raw.singleLoop === "boolean" ? raw.singleLoop : undefined
+  };
+}
+
 let draftState = normalizeDraft(loadJson(LS_DRAFT));
-let dispatchState = loadJson(LS_DISPATCH);
+let dispatchState = normalizeDispatch(loadJson(LS_DISPATCH));
 
 /* ==========================================================================
    5. UI HELPERS & VIEWS
@@ -1527,7 +1597,7 @@ function showToast(msg) {
 }
 
 function baseUrl() {
-  return window.location.href.split("#")[0];
+  return window.location.href.split(/[?#]/)[0];
 }
 
 function makeShareUrl(prefix, token) {
@@ -1542,14 +1612,22 @@ async function copyText(text, label) {
   } catch (_) {
     const ta = document.createElement("textarea");
     ta.value = text;
+    ta.readOnly = true;
     ta.style.position = "fixed";
     ta.style.opacity = "0";
     document.body.appendChild(ta);
+    ta.focus();
     ta.select();
-    document.execCommand("copy");
+    try { ta.setSelectionRange(0, text.length); } catch (_) {}
+    let ok = false;
+    try { ok = !!document.execCommand("copy"); } catch (_) { ok = false; }
     document.body.removeChild(ta);
-    showToast(label || "Copied to clipboard");
-    return true;
+    if (ok) {
+      showToast(label || "Copied to clipboard");
+    } else {
+      showToast("Copy failed — clipboard access was blocked");
+    }
+    return ok;
   }
 }
 
@@ -1568,9 +1646,8 @@ function formatNoteHtml(note) {
   let last = 0;
   let m;
   while ((m = urlRe.exec(src)) !== null) {
-    let url = m[0];
-    const trimmed = url.replace(/[.,;:!?]+$/, "");
-    if (trimmed.length > 8) url = trimmed;
+    const url = m[0].replace(/[.,;:!?]+$/, "");
+    if (!/^https?:\/\/[^/\s.]+/i.test(url)) continue;
     out += esc(src.slice(last, m.index));
     const safeUrl = esc(url);
     out += `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>`;
@@ -1866,18 +1943,18 @@ function renderSetupView() {
   });
 
   document.getElementById("generateBtn").addEventListener("click", () => {
-    const check = activeDraftSummary();
+    const check = activeDraftSummary(false);
     if (!check.res || !check.res.ok) {
       showToast((check.res && check.res.error) || "Enter at least 3 participants");
       return;
     }
-    if (dispatchState && !confirm("Generate a brand new Secret Santa draw? Any links copied from the previous draw should not be mixed with the new ones.")) {
-      return;
-    }
-    // Run a fresh draw right now and discard raw permutation immediately after sealing
     const fresh = solveDraw(check.names, check.groups, check.pairs);
     if (!fresh.ok) {
+      showToast(fresh.error || "No valid Secret Santa pairing exists");
       updateLiveValidation();
+      return;
+    }
+    if (dispatchState && !confirm("Generate a brand new Secret Santa draw? Any links copied from the previous draw should not be mixed with the new ones.")) {
       return;
     }
     const sealed = buildSealedBatch(
@@ -2030,14 +2107,14 @@ function auditSealedBatch(batch, draft) {
     if (!givers.has(r)) strangerReceivers++;
   }
 
-  const cycles = decodedCount === total ? decomposeCycles(edges) : [];
-  const cycleSizes = cycles.map(c => c.length).sort((a, b) => b - a);
   const equalLength = total > 0 && tokenLens.size === 1;
   const bijectionOk = decodedCount === total &&
     givers.size === total &&
     receivers.size === total &&
     giverMismatches === 0 &&
     strangerReceivers === 0;
+  const cycles = (bijectionOk && selfDraws === 0) ? decomposeCycles(edges) : [];
+  const cycleSizes = cycles.map(c => c.length).sort((a, b) => b - a);
 
   // Optionally verify household & custom pair exclusions if matching draft is in this browser
   let rulesChecked = false;
@@ -2046,7 +2123,7 @@ function auditSealedBatch(batch, draft) {
     const nameToGroup = new Map();
     const idxToName = new Map();
     draft.rows.forEach((r, idx) => {
-      const clean = (r.name || "").trim();
+      const clean = UTF8_DEC.decode(clampUtf8(r && r.name, MAX_NAME_BYTES));
       if (clean) {
         nameToGroup.set(clean, r.group || 0);
         idxToName.set(idx, clean);
@@ -2152,10 +2229,21 @@ function renderDispatchView(batch, fromOrgHash) {
   });
 
   const budgetText = formatBudget(batch.currencyIdx, batch.budget);
+  const isExternalBackup = !!(fromOrgHash && dispatchState && dispatchState !== batch);
 
   appEl.innerHTML = `
     ${isLocalFile ? `<div class="banner warn"><strong>Local <code>file://</code> mode:</strong> Copied links work in tabs on this computer for testing. Host <code>index.html</code> on any static <code>https://</code> URL before sending links to other people.</div>` : ""}
-    ${fromOrgHash ? `<div class="banner ok">Loaded Organizer Backup Link — you can re-copy anyone's assignment below without seeing pairings.</div>` : ""}
+    ${isExternalBackup
+      ? `<div class="banner warn">
+           <strong>Viewing a different Organizer Backup Link.</strong> Your existing saved draw in this browser was left untouched.
+           <div class="btn-row" style="margin-top:8px;">
+             <button type="button" id="adoptBackupBtn">Replace Saved Draw With This Backup</button>
+             <button type="button" id="returnSavedBtn">Back to Saved Draw</button>
+           </div>
+         </div>`
+      : fromOrgHash
+        ? `<div class="banner ok">Loaded Organizer Backup Link — you can re-copy anyone's assignment below without seeing pairings.</div>`
+        : ""}
     <section class="card">
       <h2>Send Private Links</h2>
       <p class="sub">
@@ -2204,6 +2292,25 @@ function renderDispatchView(batch, fromOrgHash) {
     }
   };
 
+  const adoptBackupBtn = document.getElementById("adoptBackupBtn");
+  if (adoptBackupBtn) {
+    adoptBackupBtn.addEventListener("click", () => {
+      if (!confirm("Replace the active Secret Santa draw saved in this browser with this backup link?")) return;
+      dispatchState = batch;
+      saveJson(LS_DISPATCH, dispatchState);
+      renderDispatchView(batch, true);
+      showToast("Saved backup as active draw");
+    });
+  }
+  const returnSavedBtn = document.getElementById("returnSavedBtn");
+  if (returnSavedBtn) {
+    returnSavedBtn.addEventListener("click", () => {
+      if (window.location.hash) history.replaceState(null, "", baseUrl());
+      if (dispatchState) renderDispatchView(dispatchState, false);
+      else renderSetupView();
+    });
+  }
+
   sentBadges.forEach(el => {
     el.addEventListener("click", () => markSent(Number(el.dataset.idx)));
   });
@@ -2212,8 +2319,9 @@ function renderDispatchView(batch, fromOrgHash) {
     btn.addEventListener("click", async () => {
       const idx = Number(btn.dataset.idx);
       const it = batch.items[idx];
-      await copyText(makeShareUrl("s1", it.token), `Copied link for ${it.giver}`);
-      markSent(idx, true);
+      if (await copyText(makeShareUrl("s1", it.token), `Copied link for ${it.giver}`)) {
+        markSent(idx, true);
+      }
     });
   });
 
@@ -2223,8 +2331,9 @@ function renderDispatchView(batch, fromOrgHash) {
       const it = batch.items[idx];
       const url = makeShareUrl("s1", it.token);
       const msg = `Hi ${it.giver}! Here is your personal Secret Santa link${budgetText ? ` (${budgetText} budget)` : ""}:\n${url}`;
-      await copyText(msg, `Copied message for ${it.giver}`);
-      markSent(idx, true);
+      if (await copyText(msg, `Copied message for ${it.giver}`)) {
+        markSent(idx, true);
+      }
     });
   });
 
@@ -2272,11 +2381,24 @@ function renderDispatchView(batch, fromOrgHash) {
     document.getElementById("cancelRevealBtn").addEventListener("click", renderSealedRevealControl);
     document.getElementById("confirmRevealBtn").addEventListener("click", () => {
       const edges = [];
+      const gSet = new Set();
+      const rSet = new Set();
+      let selfCount = 0;
       for (const it of batch.items) {
         const card = decodeCardToken(it.token);
-        if (card) edges.push([card.giver, card.receiver]);
+        if (card) {
+          edges.push([card.giver, card.receiver]);
+          gSet.add(card.giver);
+          rSet.add(card.receiver);
+          if (card.giver === card.receiver) selfCount++;
+        }
       }
-      const cycles = decomposeCycles(edges);
+      const validCycles = edges.length === batch.items.length &&
+        gSet.size === edges.length &&
+        rSet.size === edges.length &&
+        selfCount === 0 &&
+        [...rSet].every(r => gSet.has(r));
+      const cycles = validCycles ? decomposeCycles(edges) : [];
       const svgHtml = buildGrandRevealSvg(cycles);
       const chainLines = cycles
         .map(cyc => cyc.map(esc).join(" &rarr; ") + " &rarr; " + esc(cyc[0]))
@@ -2287,7 +2409,9 @@ function renderDispatchView(batch, fromOrgHash) {
 
       revealBody.innerHTML = `
         ${svgHtml}
-        <div class="reveal-chain-text"><strong>Gift Chain:</strong><br>${chainLines}</div>
+        ${validCycles
+          ? `<div class="reveal-chain-text"><strong>Gift Chain:</strong><br>${chainLines}</div>`
+          : `<div class="banner warn" style="margin-bottom:10px;">These links do not form a complete valid gift cycle.</div>`}
         <div class="reveal-grid">${pairsHtml}</div>
         <button type="button" id="hideGrandRevealBtn">Hide Pairings Again</button>
       `;
@@ -2321,7 +2445,11 @@ function buildGrandRevealSvg(cycles) {
   if (cycles.length !== 1 || cycles[0].length < 3 || cycles[0].length > 18) return "";
   const cyc = cycles[0];
   const n = cyc.length;
-  const cx = 260, cy = 260, r = 182;
+  // Scale radius smoothly for larger groups (11..18) so adjacent pills and arrows never overlap
+  const r = Math.max(182, Math.ceil((n * 106) / (2 * Math.PI)));
+  const half = r + 78;
+  const size = half * 2;
+  const cx = half, cy = half;
   const pts = cyc.map((_, k) => {
     const ang = -Math.PI / 2 + (2 * Math.PI * k) / n;
     return { x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang) };
@@ -2333,7 +2461,7 @@ function buildGrandRevealSvg(cycles) {
     const b = pts[(k + 1) % n];
     const dx = b.x - a.x, dy = b.y - a.y;
     const dist = Math.hypot(dx, dy) || 1;
-    const pad = Math.min(34, dist * 0.28);
+    const pad = Math.min(36, dist * 0.28);
     const x1 = a.x + (dx / dist) * pad;
     const y1 = a.y + (dy / dist) * pad;
     const x2 = b.x - (dx / dist) * pad;
@@ -2343,8 +2471,10 @@ function buildGrandRevealSvg(cycles) {
 
   let nodes = "";
   for (let k = 0; k < n; k++) {
-    const label = cyc[k].length > 12 ? cyc[k].slice(0, 11) + "…" : cyc[k];
-    const w = Math.max(66, Math.min(116, label.length * 8 + 20));
+    const chars = Array.from(cyc[k]);
+    const label = chars.length > 12 ? chars.slice(0, 11).join("") + "…" : cyc[k];
+    const visLen = Math.min(12, chars.length);
+    const w = Math.max(66, Math.min(116, visLen * 8 + 20));
     const h = 28;
     const x = pts[k].x - w / 2;
     const y = pts[k].y - h / 2;
@@ -2356,7 +2486,7 @@ function buildGrandRevealSvg(cycles) {
 
   return `
     <div class="reveal-svg-wrap">
-      <svg viewBox="0 0 520 520" role="img" aria-label="Secret Santa gift chain diagram">
+      <svg viewBox="0 0 ${size} ${size}" role="img" aria-label="Secret Santa gift chain diagram">
         <defs>
           <marker id="ssArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#e5c45c"/>
@@ -2404,6 +2534,10 @@ function initScratchFoil(canvas, onCleared) {
   canvas.height = Math.round(cssH * dpr);
 
   const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    onCleared();
+    return;
+  }
   ctx.scale(dpr, dpr);
 
   // Paint brushed metallic gold foil
@@ -2443,7 +2577,7 @@ function initScratchFoil(canvas, onCleared) {
   const grid = new Uint8Array(GRID_TOTAL);
   let scratchedCells = 0;
 
-  let drawing = false;
+  let activePointerId = null;
   let cleared = false;
   let lastPt = null;
 
@@ -2503,21 +2637,21 @@ function initScratchFoil(canvas, onCleared) {
   };
 
   canvas.addEventListener("pointerdown", (e) => {
-    if (cleared) return;
-    drawing = true;
+    if (cleared || activePointerId !== null) return;
+    activePointerId = e.pointerId;
     lastPt = null;
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     scratchTo(getPt(e));
   });
 
   canvas.addEventListener("pointermove", (e) => {
-    if (!drawing || cleared) return;
+    if (cleared || e.pointerId !== activePointerId) return;
     scratchTo(getPt(e));
   });
 
-  const endStroke = () => {
-    if (!drawing) return;
-    drawing = false;
+  const endStroke = (e) => {
+    if (e.pointerId !== activePointerId) return;
+    activePointerId = null;
     lastPt = null;
   };
   canvas.addEventListener("pointerup", endStroke);
@@ -2637,12 +2771,15 @@ function route() {
     const orgToken = cleanHashToken(hash.slice(5));
     const orgBatch = decodeOrgToken(orgToken);
     if (orgBatch) {
-      if (dispatchState && dispatchState.orgToken === orgBatch.orgToken && Array.isArray(dispatchState.items)) {
+      if (!dispatchState) {
+        dispatchState = orgBatch;
+        saveJson(LS_DISPATCH, dispatchState);
+      } else if (dispatchState.orgToken === orgBatch.orgToken && Array.isArray(dispatchState.items)) {
         const prevSent = new Map(dispatchState.items.map(it => [it.token, !!it.sent]));
         orgBatch.items.forEach(it => { if (prevSent.get(it.token)) it.sent = true; });
+        dispatchState = orgBatch;
+        saveJson(LS_DISPATCH, dispatchState);
       }
-      dispatchState = orgBatch;
-      saveJson(LS_DISPATCH, dispatchState);
       renderDispatchView(orgBatch, true);
       return;
     }
